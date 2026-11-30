@@ -6,6 +6,7 @@ import { adminNotes, appErrors, planEvents, restaurants } from "@/db/schema";
 import type { Actor } from "@/lib/auth/can";
 import { writeAudit } from "@/lib/audit";
 import { NotFoundError } from "@/lib/errors";
+import { forgetMemo } from "@/lib/memo";
 
 type Superadmin = Extract<Actor, { kind: "superadmin" }>;
 export type AdminCtx = { db: DB; actor: Superadmin };
@@ -90,6 +91,7 @@ export async function setPublished(ctx: AdminCtx, id: string, published: boolean
   await load(ctx, id);
   await ctx.db.update(restaurants).set({ published, updatedAt: new Date() }).where(eq(restaurants.id, id));
   await writeAudit(ctx.db, ctx.actor, { restaurantId: id, action: published ? "admin.published" : "admin.unpublished", entity: "restaurant", entityId: id });
+  forgetMemo("pub:");
 }
 
 /** « À la une » (1–3 on the home page and directory): taking a rank moves the others down. */
@@ -105,6 +107,7 @@ export async function setFeatured(ctx: AdminCtx, id: string, rank: number | null
     }
     await writeAudit(tx, ctx.actor, { restaurantId: id, action: "admin.featured", entity: "restaurant", entityId: id, data: { rank } });
   });
+  forgetMemo("pub:");
 }
 
 export async function addNote(ctx: AdminCtx, id: string, body: string) {

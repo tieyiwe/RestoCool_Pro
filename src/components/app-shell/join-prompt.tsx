@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 type Pending = { count: number; latest: { id: string; name: string } | null };
 
@@ -39,7 +40,7 @@ export function JoinPrompt({ initial }: { initial: Pending }) {
     const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
     es?.addEventListener("join", () => void refresh());
     // The « join » live event is the real signal; this is a slow safety net.
-    const id = setInterval(() => document.visibilityState === "visible" && void refresh(), 5 * 60_000);
+    const id = setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       clearInterval(id);

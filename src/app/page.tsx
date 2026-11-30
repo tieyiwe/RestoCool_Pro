@@ -40,6 +40,7 @@ import { homePromo } from "@/lib/promotions/home";
 import { JsonLd } from "@/components/seo/json-ld";
 import { siteJsonLd } from "@/lib/seo/json-ld";
 import { OG_BASE, siteBase } from "@/lib/seo/site";
+import { memo } from "@/lib/memo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("landing");
@@ -69,7 +70,7 @@ export default async function HomePage() {
   const td = await getTranslations("directory");
   const locale = await getLocale();
   // Featured restaurants are optional: the page renders without a database (build) or with none chosen.
-  const featured = await (async () => featuredRestaurants(getDb()))().catch(() => []);
+  const featured = await memo("pub:featured", 5 * 60_000, () => featuredRestaurants(getDb())).catch(() => []);
   // RestoCool campaigns (console → Marketing): a thin strip at the top and a big card.
   const [promoStrip, promoHero] = await Promise.all([homePromo(getDb(), "home_strip", locale).catch(() => null), homePromo(getDb(), "home_hero", locale).catch(() => null)]);
   const year = new Date().getUTCFullYear();

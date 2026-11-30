@@ -12,6 +12,7 @@ import { normalizeBfPhone } from "@/lib/format";
 import { hasFeature } from "@/lib/plan";
 import { RESERVED_SLUGS, slugify } from "@/lib/slug";
 import { addTables, syncSingletonSeats } from "@/lib/seating/admin";
+import { forgetMemo } from "@/lib/memo";
 
 export type SettingsCtx = { db: DB; actor: Actor; repo: TenantRepo };
 export type SettingsError =
@@ -100,6 +101,8 @@ async function update(ctx: SettingsCtx, values: Partial<typeof restaurants.$infe
   const rid = ctx.repo.restaurantId;
   await ctx.db.update(restaurants).set(values).where(eq(restaurants.id, rid));
   await writeAudit(ctx.db, ctx.actor, { restaurantId: rid, action, entity: "restaurant", entityId: rid, data: { fields: Object.keys(values) } });
+  // Directory, home page and sitemap show the business's name, town, photo, publication…
+  forgetMemo("pub:");
 }
 
 async function mergeSettings(ctx: SettingsCtx, patch: Partial<RestaurantSettings>, action: string) {

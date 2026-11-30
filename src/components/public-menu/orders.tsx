@@ -11,6 +11,7 @@ import { OUTBOX_AUTO_MS } from "./outbox-config";
 import { reportNetwork } from "@/components/offline/offline-banner";
 import type { QueuedOrder } from "./outbox";
 import { ReviewForm } from "./reviews";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 type T = ReturnType<typeof makeT>;
 type Lang = "fr" | "en" | "zh";
@@ -146,7 +147,7 @@ export function useLiveOrders({
     const onVisible = () => document.visibilityState === "visible" && void refresh();
     document.addEventListener("visibilitychange", onVisible);
     // Safety net: a live connection can stall silently on mobile networks.
-    const safety = window.setInterval(() => document.visibilityState === "visible" && void refresh(), 2 * 60_000);
+    const safety = window.setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       stopPolling();

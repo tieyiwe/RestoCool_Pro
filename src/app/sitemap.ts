@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { LEGAL } from "@/config/legal";
 import { publishedBusinesses } from "@/lib/seo/business";
 import { siteBase } from "@/lib/seo/site";
+import { memo } from "@/lib/memo";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = await siteBase();
-  const businesses = await publishedBusinesses(getDb()).catch(() => []);
+  const businesses = await memo("pub:businesses", 60 * 60_000, () => publishedBusinesses(getDb())).catch(() => []);
   const newest = businesses.reduce<Date | undefined>((d, b) => (!d || b.updatedAt > d ? b.updatedAt : d), undefined);
   const legal = new Date(`${LEGAL.effectiveDate}T00:00:00Z`);
   return [

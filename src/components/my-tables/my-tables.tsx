@@ -8,6 +8,7 @@ import { formatFCFA } from "@/lib/format";
 import { staffPost } from "@/lib/offline/staff-outbox";
 import type { MyOrder, MyTables as Data } from "@/lib/service/my-tables";
 import type { TableState } from "@/lib/seating/floor";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
 const TILE: Record<TableState, string> = {
@@ -51,7 +52,7 @@ export function MyTables({ initial, perms }: { initial: Data; perms: { take: boo
     es?.addEventListener("session", soon);
     es?.addEventListener("notice", soon);
     // Live events refresh it; this slow check is only a safety net.
-    const id = setInterval(() => document.visibilityState === "visible" && void load(), 2 * 60_000);
+    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       clearInterval(id);

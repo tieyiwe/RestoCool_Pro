@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import type { DB } from "@/db";
-import { livePresence, type LiveSnapshot } from "@/lib/usage/presence";
+import { flushTraffic, livePresence, type LiveSnapshot } from "@/lib/usage/presence";
 
 /**
  * Live view of the platform for TIBLOGICS: who has a screen open right now (by audience and
@@ -123,6 +123,8 @@ export type Traffic = {
 };
 
 export async function traffic(db: DB): Promise<Traffic> {
+  // Counts kept in memory (written while the database is awake): write them before reading.
+  await flushTraffic({ force: true });
   const [hour, day, daily, dev, os, inst, peak] = await Promise.all([
     db.execute(sql`
       select to_char(m, 'HH24:MI') t, coalesce(sum(tm.n), 0) n

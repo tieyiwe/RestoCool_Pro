@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { dbAwake, getDb } from "@/db";
 import { trafficMinutes, trafficVisitors } from "@/db/schema";
 import { log } from "@/lib/log";
 import type { Device, Os } from "./device";
@@ -12,13 +12,31 @@ export const AUDIENCES: Audience[] = ["owner", "manager", "staff", "customer", "
 export const DEVICES: Device[] = ["phone", "tablet", "desktop"];
 
 type Entry = { audience: Audience; device: Device; os: Os; standalone: boolean; restaurantId: string | null; at: number };
-type State = { live: Map<string, Entry>; seenToday: Set<string>; day: string; timer: ReturnType<typeof setInterval> | null; lastActivity: number; prunedDay: string };
+type VisitorRow = typeof trafficVisitors.$inferInsert;
+type State = {
+  live: Map<string, Entry>;
+  seenToday: Set<string>;
+  day: string;
+  timer: ReturnType<typeof setInterval> | null;
+  lastActivity: number;
+  prunedDay: string;
+  /** Counted in memory, written in one go while the database is awake (see flushTraffic). */
+  minutes: Map<string, { minute: Date; audience: string; device: string; n: number }>;
+  visitors: VisitorRow[];
+  oldest: number;
+};
 
 /** Who has a screen open right now, in this server process (one long-lived process: Reserved VM). */
 const g = globalThis as unknown as { __rcPresence?: State };
-const state: State = (g.__rcPresence ??= { live: new Map(), seenToday: new Set(), day: usageDay(), timer: null, lastActivity: 0, prunedDay: "" });
+const state: State = (g.__rcPresence ??= { live: new Map(), seenToday: new Set(), day: usageDay(), timer: null, lastActivity: 0, prunedDay: "", minutes: new Map(), visitors: [], oldest: 0 });
 state.lastActivity ??= 0;
 state.prunedDay ??= "";
+state.minutes ??= new Map();
+state.visitors ??= [];
+state.oldest ??= 0;
+
+/** Counts not written yet are kept at most this long when the database stays asleep. */
+const MAX_BUFFER_MS = 6 * 3600_000;
 
 /** Open screens ping every 5 minutes (BEAT_MS in components/usage/beat.tsx): « live » = a ping in the last 6. */
 export const BEAT_MINUTES = 5;
@@ -54,11 +72,11 @@ export function touchPresence(key: string, e: Omit<Entry, "at">) {
   const seen = `${key}:${e.audience}`;
   if (!state.seenToday.has(seen)) {
     state.seenToday.add(seen);
-    void getDb()
-      .insert(trafficVisitors)
-      .values({ day, visitor: key, audience: e.audience, device: e.device, os: e.os, standalone: e.standalone, restaurantId: e.restaurantId })
-      .onConflictDoNothing()
-      .catch((err) => log.warn("traffic.visitor.failed", { error: err instanceof Error ? err.message : String(err) }));
+    // Written with the minute counts, while the database is awake anyway.
+    if (state.visitors.length < 20_000) {
+      state.visitors.push({ day, visitor: key, audience: e.audience, device: e.device, os: e.os, standalone: e.standalone, restaurantId: e.restaurantId });
+      state.oldest ||= now;
+    }
   }
 }
 
@@ -97,33 +115,67 @@ export function livePresence(): LiveSnapshot {
   return { total: state.live.size, byAudience, byDevice, byOs, installed, byRestaurant };
 }
 
-/** Every minute: write how many were live, by audience × device (kept 120 days). */
-export async function flushTrafficMinute(now = new Date()) {
+/** Every minute: count how many were live, by audience × device, in memory. */
+export function countTrafficMinute(now = new Date()) {
   const minute = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
   prune(now.getTime());
-  const counts = new Map<string, number>();
-  for (const e of state.live.values()) counts.set(`${e.audience}|${e.device}`, (counts.get(`${e.audience}|${e.device}`) ?? 0) + 1);
-  const rows = [...counts].map(([k, n]) => {
-    const [audience, device] = k.split("|") as [string, string];
-    return { minute, audience, device, n };
-  });
-  // Nobody on the platform: write nothing, so the database can sleep.
-  if (!rows.length) return;
+  for (const e of state.live.values()) {
+    const k = `${minute.getTime()}|${e.audience}|${e.device}`;
+    const row = state.minutes.get(k) ?? { minute, audience: e.audience, device: e.device, n: 0 };
+    row.n++;
+    state.minutes.set(k, row);
+  }
+  if (state.minutes.size && !state.oldest) state.oldest = now.getTime();
+}
+
+/**
+ * Writes the counted minutes and visitors (kept 120 / 400 days). Called every minute but only
+ * writes while the database is awake for other reasons, or when counts have waited 6 hours: the
+ * statistics never wake the database by themselves (Replit bills the hours it is awake).
+ */
+export async function flushTraffic({ force = false, now = new Date() } = {}) {
+  if (!state.minutes.size && !state.visitors.length) return;
+  if (!force && !dbAwake() && now.getTime() - state.oldest < MAX_BUFFER_MS) return;
+  const rows = [...state.minutes.values()];
+  const visitors = state.visitors;
+  state.minutes = new Map();
+  state.visitors = [];
+  state.oldest = 0;
   const db = getDb();
-  await db.insert(trafficMinutes).values(rows).onConflictDoUpdate({ target: [trafficMinutes.minute, trafficMinutes.audience, trafficMinutes.device], set: { n: sql`excluded.n` } });
+  try {
+    for (let i = 0; i < rows.length; i += 500) {
+      await db.insert(trafficMinutes).values(rows.slice(i, i + 500)).onConflictDoUpdate({ target: [trafficMinutes.minute, trafficMinutes.audience, trafficMinutes.device], set: { n: sql`excluded.n` } });
+    }
+    for (let i = 0; i < visitors.length; i += 500) {
+      await db.insert(trafficVisitors).values(visitors.slice(i, i + 500)).onConflictDoNothing();
+    }
+  } catch (err) {
+    log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
   const day = usageDay(now);
   if (state.prunedDay !== day) {
     state.prunedDay = day;
-    // Once a day (while someone is there): keep 120 days of minutes and 400 days of visitors.
+    // Once a day: keep 120 days of minutes and 400 days of visitors.
     await db.delete(trafficMinutes).where(sql`${trafficMinutes.minute} < now() - interval '120 days'`);
     await db.delete(trafficVisitors).where(sql`${trafficVisitors.day} < (now() - interval '400 days')::date`);
+    // Console page views (« pages opened ») are only useful for a few months; every real change
+    // stays in the audit log for good. Less data stored = smaller database bill.
+    await db.execute(sql`delete from audit_log where action = 'admin.viewed' and created_at < now() - interval '180 days'`);
   }
+}
+
+/** Kept for the tests: count this minute and write it right away. */
+export async function flushTrafficMinute(now = new Date()) {
+  countTrafficMinute(now);
+  await flushTraffic({ force: true, now });
 }
 
 export function startTrafficClock() {
   if (state.timer) return;
   state.timer = setInterval(() => {
-    flushTrafficMinute().catch((err) => log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) }));
+    countTrafficMinute();
+    flushTraffic().catch((err) => log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) }));
   }, 60_000);
   state.timer.unref?.();
 }
@@ -132,4 +184,7 @@ export function startTrafficClock() {
 export function resetPresence() {
   state.live.clear();
   state.seenToday.clear();
+  state.minutes = new Map();
+  state.visitors = [];
+  state.oldest = 0;
 }

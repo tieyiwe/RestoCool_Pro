@@ -11,6 +11,7 @@ import { featuredRestaurants, searchRestaurants } from "@/lib/directory";
 import { JsonLd } from "@/components/seo/json-ld";
 import { directoryJsonLd } from "@/lib/seo/json-ld";
 import { OG_BASE, siteBase } from "@/lib/seo/site";
+import { memo } from "@/lib/memo";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,10 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
   const t = await getTranslations("directory");
   const locale = await getLocale();
   const q = ((await searchParams).q ?? "").slice(0, 60);
-  const [featured, initial] = await Promise.all([q ? Promise.resolve([]) : featuredRestaurants(getDb()), searchRestaurants(getDb(), q)]);
+  const [featured, initial] = await Promise.all([
+    q ? Promise.resolve([]) : memo("pub:featured", 5 * 60_000, () => featuredRestaurants(getDb())),
+    q ? searchRestaurants(getDb(), q) : memo("pub:directory", 5 * 60_000, () => searchRestaurants(getDb(), "")),
+  ]);
   const ts = await getTranslations("seo");
   const jsonLd = directoryJsonLd(await siteBase(), t("title"), [...featured, ...initial.filter((r) => !featured.some((f) => f.slug === r.slug))], { home: ts("home") });
   const promoStrip = await homePromo(getDb(), "home_strip", await getLocale()).catch(() => null);

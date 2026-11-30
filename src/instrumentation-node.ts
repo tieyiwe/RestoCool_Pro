@@ -1,8 +1,8 @@
 import { setErrorSink } from "./lib/log";
 import { recordError } from "./lib/platform/errors";
 import { getPlatformSettings } from "./lib/platform/settings";
-import { recentlyActive, startTrafficClock } from "./lib/usage/presence";
-import { getDb } from "./db";
+import { startTrafficClock } from "./lib/usage/presence";
+import { dbAwake, getDb } from "./db";
 import { processDeletions } from "./lib/restaurants/deletion";
 import { sweepAllStale } from "./lib/seating/sessions";
 import { sweepReservations } from "./lib/reservations";
@@ -17,31 +17,33 @@ export function startNode() {
   });
   void getPlatformSettings().catch(() => {});
   startTrafficClock();
-  // Business deletions: carried out after 72 h once confirmed, purged after the 10 days to restore.
-  const g = globalThis as unknown as { __rcDeletionTimer?: ReturnType<typeof setInterval> };
-  if (!g.__rcDeletionTimer) {
-    // Every 30 min, and only after recent activity (the database may sleep otherwise; due deletions
-    // simply run at the next activity).
-    g.__rcDeletionTimer = setInterval(() => {
-      if (!recentlyActive(60 * 60_000)) return;
-      processDeletions(getDb()).catch((err) => log.warn("deletion.process_failed", { error: err instanceof Error ? err.message : String(err) }));
-    }, 30 * 60_000);
-    g.__rcDeletionTimer.unref?.();
-  }
-  // Tables and rooms left « occupied » by customers who went away are freed, in every business.
-  const gs = globalThis as unknown as { __rcSeatTimer?: ReturnType<typeof setInterval> };
-  if (!gs.__rcSeatTimer) {
-    // Every 10 min while someone used RestoCool in the last 20 min. Pages and public endpoints
-    // also sweep their own business when they load, so nothing waits on this timer.
-    gs.__rcSeatTimer = setInterval(() => {
-      if (!recentlyActive()) return;
-      sweepAllStale(getDb()).catch((err) => log.warn("seating.sweep_failed", { error: err instanceof Error ? err.message : String(err) }));
-      // Online payments left pending: ask the provider, expire abandoned ones (section 8b).
-      reconcilePayments(getDb()).catch((err) => log.warn("payments.reconcile_failed", { error: err instanceof Error ? err.message : String(err) }));
-      // Reservations past their time + expiry: confirmed → « Absent », never answered → « Expirée ».
-      sweepReservations(getDb()).catch((err) => log.warn("reservations.sweep_failed", { error: err instanceof Error ? err.message : String(err) }));
-    }, 10 * 60_000);
-    gs.__rcSeatTimer.unref?.();
+  // Background jobs never wake the database (Replit bills the hours it is awake): every minute,
+  // each job runs only if its interval has passed AND the database was used in the last minutes
+  // (it is awake anyway). Pages and public endpoints also sweep their own business when they load,
+  // so nothing important waits on these jobs; at night they simply wait for the next visitor.
+  const g = globalThis as unknown as { __rcJobs?: ReturnType<typeof setInterval>; __rcJobLast?: Record<string, number> };
+  if (!g.__rcJobs) {
+    const last = (g.__rcJobLast ??= {});
+    const due = (name: string, everyMs: number, now: number) => {
+      if (now - (last[name] ?? 0) < everyMs) return false;
+      last[name] = now;
+      return true;
+    };
+    const warn = (what: string) => (err: unknown) => log.warn(what, { error: err instanceof Error ? err.message : String(err) });
+    g.__rcJobs = setInterval(() => {
+      const now = Date.now();
+      if (!dbAwake(4 * 60_000, now)) return;
+      const db = getDb();
+      // Tables and rooms left « occupied », online payments left pending, reservations past their time.
+      if (due("sweeps", 10 * 60_000, now)) {
+        sweepAllStale(db).catch(warn("seating.sweep_failed"));
+        reconcilePayments(db).catch(warn("payments.reconcile_failed"));
+        sweepReservations(db).catch(warn("reservations.sweep_failed"));
+      }
+      // Business deletions: carried out after 72 h once confirmed, purged after the 10 days to restore.
+      if (due("deletions", 30 * 60_000, now)) processDeletions(db).catch(warn("deletion.process_failed"));
+    }, 60_000);
+    g.__rcJobs.unref?.();
   }
 }
 

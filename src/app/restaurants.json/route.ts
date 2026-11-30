@@ -3,6 +3,7 @@ import { formatRc } from "@/lib/access-codes";
 import { allow, tooMany } from "@/lib/public-api";
 import { publishedBusinesses } from "@/lib/seo/business";
 import { siteBase } from "@/lib/seo/site";
+import { memo } from "@/lib/memo";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   if (!allow(req)) return tooMany();
   const base = await siteBase();
-  const rows = await publishedBusinesses(getDb());
+  const rows = await memo("pub:businesses", 60 * 60_000, () => publishedBusinesses(getDb()));
   return Response.json(
     {
       source: `${base}/restaurants`,

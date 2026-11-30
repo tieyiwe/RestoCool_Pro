@@ -3,10 +3,12 @@ import { testTenantItemId } from "./helpers";
 
 const N = " ";
 
-test("health endpoint reports the database is up", async ({ request }) => {
+test("health endpoint: liveness without the database, ?db=1 checks it", async ({ request }) => {
   const res = await request.get("/api/health");
   expect(res.ok()).toBe(true);
-  expect(await res.json()).toMatchObject({ status: "ok", db: "ok" });
+  expect((await res.json()).status).toBe("ok");
+  const db = await request.get("/api/health?db=1");
+  expect(await db.json()).toMatchObject({ status: "ok", db: "ok" });
 });
 
 test("home page: hero, demo menu link, pricing in FCFA, FAQ, confirmed local claims", async ({ page }) => {

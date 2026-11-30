@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 type Popup = { id: string; kind: string; title: string; body: string; link: string | null };
 type Summary = { unread: number; support: number; popup: Popup | null };
 
 /** The « notice » live event opens new messages at once; this is only a slow safety net. */
-const POLL_MS = 5 * 60_000;
+
 
 /**
  * Bell in the app header: unread messages from RestoCool + answers to support requests. Checks
@@ -39,7 +40,7 @@ export function NotificationBell({ initial, labels }: { initial: Summary; labels
   }, [path, refresh]);
 
   useEffect(() => {
-    const id = setInterval(refresh, POLL_MS);
+    const id = setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
     const onVisible = () => void refresh();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("rc:notice", onVisible);

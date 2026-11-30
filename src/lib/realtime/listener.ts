@@ -1,6 +1,7 @@
 import "server-only";
 import { Client } from "pg";
 import { log } from "@/lib/log";
+import { subscribeBus, usePgRealtime } from "./bus";
 import { CHANNEL, parseEvent, type RtEvent } from "./events";
 
 /** Receives every live event, or `null` once when the LISTEN connection is lost. */
@@ -50,6 +51,8 @@ async function connect(): Promise<void> {
 
 /** Subscribe to every live event of this process. Returns the unsubscribe function. */
 export async function subscribe(fn: Listener): Promise<() => void> {
+  // Default: events travel in memory, no database connection (see bus.ts).
+  if (!usePgRealtime()) return subscribeBus(fn);
   state.listeners.add(fn);
   if (state.idleTimer) {
     clearTimeout(state.idleTimer);
@@ -80,5 +83,6 @@ export async function subscribe(fn: Listener): Promise<() => void> {
 }
 
 export function listening(): boolean {
+  if (!usePgRealtime()) return true;
   return state.client !== null;
 }

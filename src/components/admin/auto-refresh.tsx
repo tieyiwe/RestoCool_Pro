@@ -2,14 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { recentlyUsed } from "@/lib/client/activity";
 
-/** Refreshes a console page every `every` ms while it is visible, and shows when it last did. */
+/**
+ * Refreshes a console page every `every` ms while it is visible and someone used it in the last
+ * 30 minutes (a console left open overnight would keep the database awake), and shows when it last did.
+ */
 export function AutoRefresh({ every = 60_000, label }: { every?: number; label: string }) {
   const router = useRouter();
   const [at, setAt] = useState(() => new Date());
   useEffect(() => {
     const id = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || !recentlyUsed()) return;
       router.refresh();
       setAt(new Date());
     }, every);

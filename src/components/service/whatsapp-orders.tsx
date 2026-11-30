@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { formatFCFA } from "@/lib/format";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 type WaOrder = {
   id: string;
@@ -44,7 +45,7 @@ export function WhatsappOrders({ initial, perms }: { initial: Data; perms: { con
     };
     const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
     es?.addEventListener("order", soon);
-    const id = setInterval(() => document.visibilityState === "visible" && void load(), 2 * 60_000);
+    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       clearInterval(id);

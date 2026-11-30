@@ -14,6 +14,7 @@ These documents describe the platform as it works today. Screen labels are quote
 | 6 | [Sales and onboarding playbook](06-sales-and-onboarding-playbook.md) | Field sales agents |
 | 7 | [Quick guides by profile](07-quick-guides-by-profile.md) | Owners training their team |
 | 8 | [Connecting mobile money (online payment)](08-connecting-mobile-money.md) | Owners, TIBLOGICS team |
+| 9 | [Keeping the Replit bill low](09-replit-costs.md) | TIBLOGICS team |
 
 ## Downloads
 

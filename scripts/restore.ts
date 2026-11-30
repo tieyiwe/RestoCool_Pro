@@ -23,7 +23,7 @@ async function main() {
     return;
   }
   const name = args.find((a) => !a.startsWith("--"));
-  if (!name || !/^backups\/restocool-[0-9T-]+\.dump$/.test(name)) throw new Error("Give the backup name, e.g. backups/restocool-2026-11-12T08-00-00.dump (see --list)");
+  if (!name || !/^backups\/restocool-[0-9T-]+(-m\d+)?\.dump$/.test(name)) throw new Error("Give the backup name, e.g. backups/restocool-2026-11-12T08-00-00.dump (see --list)");
   if (!args.includes("--yes")) throw new Error("This replaces the current data with the backup. Run again with --yes to confirm.");
   const local = path.join(process.cwd(), ".data", name);
   mkdirSync(path.dirname(local), { recursive: true });

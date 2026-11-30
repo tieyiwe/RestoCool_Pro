@@ -7,6 +7,7 @@ import { formatFCFA } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ReleaseTable } from "./board";
 import type { Floor, TableState } from "@/lib/seating/floor";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 /** Most urgent first: the order of the legend and of the « to watch » filter. */
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
@@ -56,7 +57,7 @@ export function FloorPlan({ initial, canRelease }: { initial: Floor; canRelease:
     es?.addEventListener("order", soon);
     es?.addEventListener("session", soon);
     // Live events refresh it; this slow check is only a safety net.
-    const id = setInterval(() => document.visibilityState === "visible" && void load(), 2 * 60_000);
+    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       clearInterval(id);

@@ -83,7 +83,7 @@ Photos are stored in Replit Object Storage on Replit (create it in the *Storage*
 3. `/app` → dashboard: Pro trial badge, counts (6 / 40 / 14 / 2), recent activity. Switch FR / EN / 中文.
 4. `/app/new` → create a second restaurant; you land on its (empty) dashboard; switch back with the header selector.
 5. `/admin` → restaurant list.
-6. `/api/health` → `{"status":"ok","db":"ok"}`.
+6. `/api/health` → `{"status":"ok",…}` (never touches the database, so uptime monitors don't keep it awake); `/api/health?db=1` → `{"status":"ok","db":"ok"}`.
 
 ## M2: Onboarding and public menu
 

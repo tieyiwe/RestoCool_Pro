@@ -100,7 +100,13 @@ const CACHE_MAX_FILE = 2 * 1024 * 1024;
 const cache = new Map<string, Buffer>();
 let cachedBytes = 0;
 
+/** Keys that were not found: not asked again for 10 minutes (each look-up is a billed storage operation). */
+const missing = new Map<string, number>();
+const MISSING_MS = 10 * 60_000;
+
 export async function getMediaCached(key: string): Promise<Buffer | null> {
+  const gone = missing.get(key);
+  if (gone && Date.now() - gone < MISSING_MS) return null;
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -108,7 +114,12 @@ export async function getMediaCached(key: string): Promise<Buffer | null> {
     return hit;
   }
   const bytes = await getStore().get(key);
-  if (bytes && bytes.length <= CACHE_MAX_FILE) {
+  if (!bytes) {
+    if (missing.size > 5000) missing.clear();
+    missing.set(key, Date.now());
+    return null;
+  }
+  if (bytes.length <= CACHE_MAX_FILE) {
     cache.set(key, bytes);
     cachedBytes += bytes.length;
     for (const [k, b] of cache) {
@@ -122,6 +133,7 @@ export async function getMediaCached(key: string): Promise<Buffer | null> {
 
 /** A deleted photo stops being served at once (also from memory). */
 export function forgetMedia(key: string) {
+  missing.delete(key);
   const b = cache.get(key);
   if (b) {
     cache.delete(key);

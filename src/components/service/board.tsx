@@ -6,6 +6,7 @@ import { formatFCFA } from "@/lib/format";
 import type { StaffOrder } from "@/lib/orders/serialize";
 import { pendingMoves, staffPost } from "@/lib/offline/staff-outbox";
 import { cn } from "@/lib/utils";
+import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 
 type I18n = { fr: string } & Partial<Record<string, string>>;
 const pick = (x: I18n | null | undefined, locale: string) => (x ? x[locale]?.trim() || x.fr : "");
@@ -118,7 +119,7 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
     document.addEventListener("visibilitychange", onVisible);
     // Safety net: a live connection can stall silently (tablet on a weak network). Live events do
     // the real work; this slow check keeps the server and database quiet (Replit bills usage).
-    const safety = window.setInterval(() => document.visibilityState === "visible" && void refresh(), 2 * 60_000);
+    const safety = window.setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
     return () => {
       es?.close();
       window.clearInterval(poll);

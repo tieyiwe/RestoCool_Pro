@@ -21,9 +21,10 @@ function anonId(): string | undefined {
 }
 
 /**
- * Live traffic: one tiny request when a page opens and every 5 minutes while it stays visible
- * (none while the screen is off or the tab hidden). The app screens also count usage time.
- * Nothing on the super admin console.
+ * Live traffic: one tiny request when a page opens and every 5 minutes while someone is using it
+ * (none while the screen is off or the tab hidden, and none from a screen nobody touched since the
+ * last ping: a tablet left on all night would otherwise keep the database awake, which is what
+ * Replit bills). The app screens also count usage time. Nothing on the super admin console.
  */
 export function Beat() {
   const path = usePathname();
@@ -38,13 +39,29 @@ export function Beat() {
       const body = JSON.stringify(app ? { kind, path, touch, standalone } : { path, deviceId: anonId(), touch, standalone });
       fetch(url, { method: "POST", body, headers: { "Content-Type": "application/json", "x-rc-passive": "1" }, keepalive: true, credentials: "same-origin" }).catch(() => {});
     };
+    // Someone touched, typed, scrolled or moved the mouse since the last ping.
+    let used = false;
+    const onUse = () => {
+      used = true;
+    };
+    const inputs = ["pointerdown", "keydown", "wheel", "touchstart", "scroll", "mousemove"] as const;
+    for (const e of inputs) window.addEventListener(e, onUse, { passive: true, capture: true });
     send("view");
-    const timer = setInterval(() => send("beat"), BEAT_MS);
-    const onVisible = () => document.visibilityState === "visible" && send("beat");
+    const timer = setInterval(() => {
+      if (!used) return;
+      used = false;
+      send("beat");
+    }, BEAT_MS);
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      used = false;
+      send("beat");
+    };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      for (const e of inputs) window.removeEventListener(e, onUse, { capture: true });
     };
   }, [path]);
   return null;

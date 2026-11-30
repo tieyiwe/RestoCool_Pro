@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { DB } from "@/db";
+import { publish, usePgRealtime } from "./bus";
 
 /**
  * Live events. One Postgres channel for the whole platform; each payload names its restaurant
@@ -21,9 +22,16 @@ export type RtEvent =
 
 type Executor = Pick<DB, "execute">;
 
-/** Inside a transaction, Postgres delivers the notification only when it commits. */
+/**
+ * Sends a live event. In memory by default (see bus.ts: held until the transaction commits);
+ * with REALTIME_PG=1 through Postgres NOTIFY (delivered on commit too).
+ */
 export async function notify(db: Executor, ev: RtEvent): Promise<void> {
-  await db.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify(ev)})`);
+  if (usePgRealtime()) {
+    await db.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify(ev)})`);
+    return;
+  }
+  publish(ev);
 }
 
 export function parseEvent(payload: string | undefined): RtEvent | null {

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { recentlyUsed, SAFETY_POLL_MS } from "@/lib/client/activity";
 
 /** Re-renders the page when an order changes (staff stream), with a slow poll as a fallback. */
 export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: string[]; every?: number }) {
@@ -21,7 +22,7 @@ export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: s
     // A message from the RestoCool team: the bell checks right away.
     es?.addEventListener("notice", () => window.dispatchEvent(new Event("rc:notice")));
     // Full page refreshes are costly: every `every` ms only while the live stream is down,
-    // otherwise a slow safety net every 5 minutes.
+    // otherwise a slow safety net (SAFETY_POLL_MS, and none on a screen nobody touched for 30 min).
     let down = !es;
     if (es) {
       es.onerror = () => (down = true);
@@ -30,7 +31,7 @@ export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: s
     let last = Date.now();
     const id = setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      if (!down && Date.now() - last < 5 * 60_000) return;
+      if (!down && (Date.now() - last < SAFETY_POLL_MS || !recentlyUsed())) return;
       last = Date.now();
       router.refresh();
     }, every);
