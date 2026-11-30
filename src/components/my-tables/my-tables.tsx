@@ -9,6 +9,7 @@ import { staffPost } from "@/lib/offline/staff-outbox";
 import type { MyOrder, MyTables as Data } from "@/lib/service/my-tables";
 import type { TableState } from "@/lib/seating/floor";
 import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { openStream } from "@/lib/client/live-stream";
 
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
 const TILE: Record<TableState, string> = {
@@ -47,7 +48,7 @@ export function MyTables({ initial, perms }: { initial: Data; perms: { take: boo
         void load();
       }, 400);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     es?.addEventListener("order", soon);
     es?.addEventListener("session", soon);
     es?.addEventListener("notice", soon);

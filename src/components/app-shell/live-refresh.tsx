@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { recentlyUsed, SAFETY_POLL_MS } from "@/lib/client/activity";
+import { openStream } from "@/lib/client/live-stream";
 
 /** Re-renders the page when an order changes (staff stream), with a slow poll as a fallback. */
 export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: string[]; every?: number }) {
@@ -17,7 +18,7 @@ export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: s
         router.refresh();
       }, 400);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     for (const e of events) es?.addEventListener(e, refresh);
     // A message from the RestoCool team: the bell checks right away.
     es?.addEventListener("notice", () => window.dispatchEvent(new Event("rc:notice")));

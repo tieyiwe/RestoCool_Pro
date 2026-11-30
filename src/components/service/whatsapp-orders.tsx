@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { formatFCFA } from "@/lib/format";
 import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { openStream } from "@/lib/client/live-stream";
 
 type WaOrder = {
   id: string;
@@ -43,7 +44,7 @@ export function WhatsappOrders({ initial, perms }: { initial: Data; perms: { con
         void load();
       }, 400);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     es?.addEventListener("order", soon);
     const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
     return () => {

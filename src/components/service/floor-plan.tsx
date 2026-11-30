@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { ReleaseTable } from "./board";
 import type { Floor, TableState } from "@/lib/seating/floor";
 import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { openStream } from "@/lib/client/live-stream";
 
 /** Most urgent first: the order of the legend and of the « to watch » filter. */
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
@@ -53,7 +54,7 @@ export function FloorPlan({ initial, canRelease }: { initial: Floor; canRelease:
         void load();
       }, 400);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     es?.addEventListener("order", soon);
     es?.addEventListener("session", soon);
     // Live events refresh it; this slow check is only a safety net.

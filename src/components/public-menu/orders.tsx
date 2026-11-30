@@ -12,6 +12,7 @@ import { reportNetwork } from "@/components/offline/offline-banner";
 import type { QueuedOrder } from "./outbox";
 import { ReviewForm } from "./reviews";
 import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { openStream, type StreamHandle } from "@/lib/client/live-stream";
 
 type T = ReturnType<typeof makeT>;
 type Lang = "fr" | "en" | "zh";
@@ -116,7 +117,7 @@ export function useLiveOrders({
   useEffect(() => {
     if (!active) return;
     void refresh();
-    let es: EventSource | null = null;
+    let es: StreamHandle | null = null;
     let poll: number | undefined;
     const startPolling = () => {
       if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
@@ -128,7 +129,7 @@ export function useLiveOrders({
     if (typeof EventSource === "undefined") startPolling();
     else {
       const qs = new URLSearchParams({ slug, deviceId: deviceId(), ...(sessionId ? { sessionId } : {}) });
-      es = new EventSource(`/api/public/stream?${qs}`);
+      es = openStream(`/api/public/stream?${qs}`);
       es.addEventListener("ready", () => {
         stopPolling();
         // Catch up on anything missed while disconnected, sold-out dishes included.

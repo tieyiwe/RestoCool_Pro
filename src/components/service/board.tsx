@@ -7,6 +7,7 @@ import type { StaffOrder } from "@/lib/orders/serialize";
 import { pendingMoves, staffPost } from "@/lib/offline/staff-outbox";
 import { cn } from "@/lib/utils";
 import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { openStream } from "@/lib/client/live-stream";
 
 type I18n = { fr: string } & Partial<Record<string, string>>;
 const pick = (x: I18n | null | undefined, locale: string) => (x ? x[locale]?.trim() || x.fr : "");
@@ -101,7 +102,7 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
       setConnected(false);
       if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     if (!es) startPolling();
     else {
       es.addEventListener("ready", () => {
@@ -808,7 +809,7 @@ export function OrderDetail({ initial, delays }: { initial: StaffOrder; delays: 
     const startPolling = () => {
       if (poll === undefined) poll = window.setInterval(() => void reload(), POLL_MS);
     };
-    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/app/stream");
+    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     if (!es) startPolling();
     else {
       es.addEventListener("ready", () => {
