@@ -147,7 +147,15 @@ export async function flushTraffic({ force = false, now = new Date() } = {}) {
       await db.insert(trafficMinutes).values(rows.slice(i, i + 500)).onConflictDoUpdate({ target: [trafficMinutes.minute, trafficMinutes.audience, trafficMinutes.device], set: { n: sql`excluded.n` } });
     }
     for (let i = 0; i < visitors.length; i += 500) {
-      await db.insert(trafficVisitors).values(visitors.slice(i, i + 500)).onConflictDoNothing();
+      const chunk = visitors.slice(i, i + 500);
+      // One row can point to a business deleted meanwhile: then write the others one by one.
+      await db
+        .insert(trafficVisitors)
+        .values(chunk)
+        .onConflictDoNothing()
+        .catch(async () => {
+          for (const v of chunk) await db.insert(trafficVisitors).values({ ...v, restaurantId: null }).onConflictDoNothing().catch(() => {});
+        });
     }
   } catch (err) {
     log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) });
