@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { compressImage, formatBytes } from "@/lib/image/compress";
+import { IMAGE_LIMITS } from "@/lib/image/webp";
 
 export type UploadedPhoto = { fullUrl: string; thumbUrl: string };
 
@@ -27,7 +28,7 @@ export function PhotoField({
     setState("compressing");
     setSizeNote(null);
     try {
-      const img = await compressImage(file);
+      const img = await compressImage(file, kind === "logo" ? IMAGE_LIMITS.logoMaxSide : IMAGE_LIMITS.fullMaxSide);
       setState("uploading");
       const fd = new FormData();
       fd.set("kind", kind);

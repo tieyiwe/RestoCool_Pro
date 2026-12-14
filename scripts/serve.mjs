@@ -1,21 +1,25 @@
 /**
  * Production start (Replit deployment run command).
  *
- * One small front server owns PORT for the lifetime of this instance; Next.js runs behind it
- * on an internal port. So the public port opens before startup work, and a visitor who taps or
- * refreshes while the app starts simply waits a little instead of getting
- * « Internal Server Error »:
+ * One small front server owns PORT for the lifetime of this instance (Autoscale: each instance
+ * starts when traffic arrives); Next.js runs behind it on an internal port. The public port opens
+ * before any startup work, and a visitor who taps or refreshes while the app starts simply waits a
+ * little instead of getting « Internal Server Error »:
  *
  *   1. listen on PORT immediately (Replit health-checks "/" within seconds);
- *   2. migrations (must succeed) → prepared-business imports (--if-missing, never block);
+ *   2. migrations (must succeed); after the app is open: backup when due (at most every 12 h,
+ *      never blocks) → prepared-business imports (--if-missing, never block);
  *   3. start `next start` on 127.0.0.1 (a free port chosen by the system, or INTERNAL_PORT), wait
  *      until it answers (any status; 90 s at most), warm the main pages, then forward every request
  *      to it (headers untouched, streams included). If Next.js stops, it is restarted (5 times at
  *      most) while the public port stays open.
  *
- * While starting: "/" answers at once with a small page that reloads itself (the health check
- * passes); every other request is held until the app is ready (up to HOLD_MS), then forwarded.
- * Past that, pages get a friendly self-reloading « mise à jour » page and APIs a 503 with
+ * While starting: people's requests (opening the app, a page, an API call) are held until the
+ * app is ready (up to HOLD_MS), then forwarded: the app simply opens a few seconds later, never on
+ * a « mise à jour » page. Only machine checks of "/" (Replit's health check: no browser
+ * navigation) get an immediate answer. Next.js boots while the migrations run, and the backup,
+ * prepared-business imports and page warm-up run after it opens, so the wait stays short. Past
+ * HOLD_MS (rare), pages get a friendly self-reloading « mise à jour » page and APIs a 503 with
  * Retry-After (the apps already retry / queue on their own).
  * If the migrations fail, the process exits with an error: the previous version keeps serving.
  */
@@ -31,9 +35,11 @@ let internalPort = Number(process.env.INTERNAL_PORT || 0); // 0 = a free port ch
 // « localhost », not 127.0.0.1: Next.js names its own address « localhost »; with another name, the
 // sign-in middleware's rewrite looks like an outside site and Next proxies it over https (500).
 const internalHost = "localhost";
-const HOLD_MS = 30_000;
+const HOLD_MS = 45_000;
 
 let ready = false;
+let nextUp = false; // Next.js answers on the internal port
+let dbReady = false; // migrations done
 let app = null;
 const waiting = new Set();
 
@@ -48,6 +54,13 @@ const waitPage = (title, text) =>
 /** The answer while the app is not there (start, or a crash being restarted by Replit). */
 function notReady(req, res) {
   if (res.headersSent || res.writableEnded) return;
+  // A live stream (EventSource): tell the browser to try again in 5 s. A 503 would make it give
+  // up for good, and the screen would fall back to polling.
+  if ((req.headers.accept ?? "").includes("text/event-stream")) {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.end("retry: 5000\n\n");
+    return;
+  }
   const bot = PREVIEW_BOT.test(req.headers["user-agent"] ?? "");
   if (!bot && (req.url === "/" || req.url?.startsWith("/?") || wantsHtml(req))) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" });
@@ -58,7 +71,7 @@ function notReady(req, res) {
   }
 }
 
-/** Forwards one request to Next.js, untouched (headers, body and response stream). */
+/** Forwards one request to Next.js, untouched (headers, body, streamed answers such as SSE). */
 function forward(req, res) {
   const upstream = http.request(
     { host: internalHost, port: internalPort, method: req.method, path: req.url, headers: req.headers },
@@ -89,6 +102,13 @@ function hold(req, res) {
 // restart they wait for the real page (with its share image) instead of the waiting page.
 const PREVIEW_BOT = /facebookexternalhit|facebot|whatsapp|twitterbot|telegrambot|slackbot|linkedinbot|discordbot|skypeuripreview|pinterest|redditbot|embedly|googlebot|bingbot|applebot|yandex|duckduckbot|snapchat|viber|instagram/i;
 
+/** A browser opening or using a page (not a health check or monitor). */
+function isPerson(req) {
+  if (PREVIEW_BOT.test(req.headers["user-agent"] ?? "")) return true; // robots wait for the real page too
+  if (req.headers["sec-fetch-mode"] || req.headers["sec-fetch-dest"]) return true; // every modern browser
+  return /mozilla\//i.test(req.headers["user-agent"] ?? "") && (req.headers.accept ?? "").includes("text/html");
+}
+
 // Next's built files (/_next/static/…) never change for a given build: while Next.js starts or
 // restarts, the front server serves them itself from disk, so a page that is already open keeps
 // its scripts and styles instead of crashing. A file that is not there (a page of the previous
@@ -117,8 +137,11 @@ function serveStatic(req, res) {
 const server = http.createServer((req, res) => {
   if (ready) return forward(req, res);
   if ((req.method === "GET" || req.method === "HEAD") && req.url?.startsWith("/_next/static/")) return serveStatic(req, res);
-  // The health check (and people opening the home page) get an answer right away.
-  if ((req.url === "/" || req.url?.startsWith("/?")) && !PREVIEW_BOT.test(req.headers["user-agent"] ?? "")) return notReady(req, res);
+  // Replit's health check of "/" (not a browser opening a page) gets an answer right away; a
+  // person opening the app waits for the real page instead.
+  if ((req.url === "/" || req.url?.startsWith("/?")) && !isPerson(req)) return notReady(req, res);
+  // Live streams are not held (they would only tie up the browser's connections): retry in 5 s.
+  if ((req.headers.accept ?? "").includes("text/event-stream")) return notReady(req, res);
   hold(req, res);
 });
 server.keepAliveTimeout = 65_000; // longer than the platform proxy's, so it never reuses a closed socket
@@ -198,6 +221,7 @@ function startNext() {
   app.on("exit", (code, signal) => {
     if (stopping) return process.exit(code ?? 0);
     ready = false;
+    nextUp = false;
     restarts++;
     console.error(`✗ Next.js stopped (${code ?? signal}), restart ${restarts}`);
     if (restarts > 5) process.exit(1);
@@ -205,7 +229,7 @@ function startNext() {
   });
 }
 
-/** Waits until Next.js answers (any status: it is up), warms the main pages, then forwards. */
+/** Waits until Next.js answers (any status: it is up); the app opens once the database is ready too. */
 async function boot() {
   if (!process.env.INTERNAL_PORT || restarts > 0) internalPort = await freePort();
   startNext();
@@ -216,33 +240,54 @@ async function boot() {
     if (status !== last) console.log(`  Next.js /api/health → ${status || "no answer yet"}`);
     last = status;
     if (status > 0) break;
-    // Never stay on the waiting page: after 90 s, forward anyway (errors still get the friendly page).
+    // Never stay waiting: after 90 s, forward anyway (errors still get the friendly page).
     if (Date.now() - t0 > 90_000) {
       console.error("! Next.js did not answer within 90 s: forwarding anyway");
       break;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  // Load the main pages once so the first visitors don't wait for them (two at a time).
-  if (last > 0) {
-    const pages = ["/", "/restaurants", "/sign-in", "/tarifs", "/c", "/guide", "/app", "/r/shangri-la", "/r/la-terrace", "/r/restaurant-demo"];
-    for (let i = 0; i < pages.length; i += 2) await Promise.all(pages.slice(i, i + 2).map((p) => probe(p, 10_000)));
-  }
+  console.log(`  Next.js up in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  nextUp = true;
+  open();
+}
+
+const started = Date.now();
+let warmed = false;
+
+/** Both Next.js and the database are ready: release the waiting requests and serve. */
+function open() {
+  if (ready || !nextUp || !dbReady) return;
   ready = true;
-  console.log(`✓ RestoCool serving (ready in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${waiting.size} waiting request(s) released)`);
+  console.log(`✓ RestoCool serving (${((Date.now() - started) / 1000).toFixed(1)} s after start, ${waiting.size} waiting request(s) released)`);
   for (const entry of waiting) {
     clearTimeout(entry.timer);
     forward(entry.req, entry.res);
   }
   waiting.clear();
+  if (!warmed) {
+    warmed = true;
+    // Load the main pages once in the background, so the next visitors get them faster.
+    void (async () => {
+      const pages = ["/", "/restaurants", "/sign-in", "/tarifs", "/c", "/guide", "/app", "/r/shangri-la", "/r/la-terrace", "/r/restaurant-demo"];
+      for (let i = 0; i < pages.length; i += 2) await Promise.all(pages.slice(i, i + 2).map((p) => probe(p, 10_000)));
+    })();
+  }
 }
 
 async function main() {
+  // Next.js boots while the database is migrated (it opens only after both).
+  void boot();
   await run("migrations", ["db:migrate"], {});
+  console.log("✓ database ready");
+  dbReady = true;
+  open();
+  // After the app is open, never in the way of the first visitor (Autoscale starts an instance on
+  // demand): the daily backup when one is due (at most every 12 h: no scheduler needed), then the
+  // prepared businesses (only created when missing).
+  await run("backup", ["db:backup", "--", "--if-due"], { timeoutMs: 180_000, optional: true });
   await run("Shangri-La import", ["import:shangri-la", "--", "--if-missing"], { timeoutMs: 120_000, optional: true });
   await run("La Terrace import", ["import:la-terrace", "--", "--if-missing"], { timeoutMs: 60_000, optional: true });
-  console.log("✓ database ready");
-  await boot();
 }
 
 // Replit stops the old version with SIGTERM: finish the requests in progress, then stop.

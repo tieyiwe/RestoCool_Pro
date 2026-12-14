@@ -34,7 +34,7 @@ export function NotificationBell({ initial, labels }: { initial: Summary; labels
   }, []);
 
   useEffect(() => {
-    return startVisiblePolling(refresh);
+    return startVisiblePolling(refresh, 60_000);
   }, [path, refresh]);
 
   useEffect(() => {

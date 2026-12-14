@@ -255,7 +255,14 @@ export async function requireSuperadminPage(perm?: AdminPerm): Promise<AdminActo
 }
 
 /** « Actively using the app »: one cheap write at most every 5 minutes per person; never blocks a page. */
+const lastTouch = ((globalThis as unknown as { __rcLastTouch?: Map<string, number> }).__rcLastTouch ??= new Map());
+
 async function touchLastSeen(memberId: string) {
+  // At most every 5 minutes per person, decided in memory: no database statement on the other requests.
+  const now = Date.now();
+  if (now - (lastTouch.get(memberId) ?? 0) < 5 * 60_000) return;
+  lastTouch.set(memberId, now);
+  if (lastTouch.size > 20_000) lastTouch.clear();
   try {
     await getDb().execute(
       sql`update members set last_seen_at = now() where id = ${memberId} and (last_seen_at is null or last_seen_at < now() - interval '5 minutes')`,

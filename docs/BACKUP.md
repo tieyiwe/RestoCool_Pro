@@ -4,8 +4,11 @@ Republishing RestoCool on Replit **never deletes** businesses, accounts, orders,
 
 - **Data lives outside the app.** Businesses, members, orders… are in the production PostgreSQL
   database; photos are in Replit Object Storage. Republishing replaces the code only.
-- **Backups run on a schedule, not at startup.** The secured `/api/cron/backup` route runs the
-  existing `pg_dump` backup logic, stores files under `backups/`, and keeps the 14 most recent.
+- **A backup runs at start-up when one is due.** Autoscale starts the app on demand; after the app
+  is open (never in the way of the first visitor), `npm run db:backup -- --if-due` makes a
+  `pg_dump` when the latest one is more than 12 hours old or was taken before the current
+  migrations, stores it under `backups/` in Object Storage and keeps the 14 most recent. The
+  secured `/api/cron/backup` route does the same for an optional external scheduler.
 - **Startup still opens the port immediately and applies migrations.** `scripts/serve.mjs` starts
   the health-check port, runs additive migrations, then hands requests to `next start`. If a
   migration fails, startup exits with an error.
@@ -24,10 +27,10 @@ change that drops a table or a column: it would delete that data in production.
 
 ## Scheduled jobs
 
-The GitHub Actions workflows run the database backup daily at 06:41 UTC and maintenance sweeps
-hourly at minute 17. Before they can run, the owner must add GitHub repository secrets
-`CRON_BASE_URL` (set it to `https://restocool.com`) and `CRON_SECRET`, then add a Replit secret named
-`CRON_SECRET` with the same value as the GitHub secret. Never put the bearer secret in source code.
+None are needed. Backups run at start-up when due (above); clean-ups run inside the app while it
+is awake, and every page also cleans up its own business when it loads. The `/api/cron/backup` and
+`/api/cron/sweeps` routes (header `Authorization: Bearer <CRON_SECRET>`, Replit secret
+`CRON_SECRET`) exist for an external scheduler, but calling them often keeps the database awake.
 
 ## Back up / restore by hand
 

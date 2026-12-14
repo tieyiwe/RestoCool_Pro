@@ -23,3 +23,21 @@ export function recentlyUsed(ms = IDLE_MS): boolean {
 }
 
 watch();
+
+/**
+ * While a screen's live connection is down it polls instead. On a screen someone used in the last
+ * half hour that is every few seconds (service must not miss an order); on an untouched screen
+ * (a tablet left on at night) at most every 10 minutes, so it cannot keep the database awake.
+ */
+export function fallbackGate(idleEveryMs = 10 * 60_000): () => boolean {
+  let last = 0;
+  return () => {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return false;
+    const now = Date.now();
+    if (recentlyUsed() || now - last >= idleEveryMs) {
+      last = now;
+      return true;
+    }
+    return false;
+  };
+}

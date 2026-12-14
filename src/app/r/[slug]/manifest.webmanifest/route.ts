@@ -1,13 +1,15 @@
 import { getDb } from "@/db";
 import { findRestaurantBySlug } from "@/db/repos/tenant";
 import { BRAND } from "@/config/brand";
+import { memo } from "@/lib/memo";
 
 export const dynamic = "force-dynamic";
 
 /** Per-restaurant install manifest: "Add to home screen" opens this menu, with its colour. */
 export async function GET(_req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const r = await findRestaurantBySlug(getDb(), slug);
+  // Name, colours and logo only: cached 1 h (emptied when the business changes its page).
+  const r = await memo(`pub:manifest:${slug}`, 60 * 60_000, () => findRestaurantBySlug(getDb(), slug));
   if (!r) return new Response("Not found", { status: 404 });
   const icons = r.logoUrl
     ? [{ src: r.logoUrl, sizes: "any", type: r.logoUrl.endsWith(".jpg") ? "image/jpeg" : "image/webp", purpose: "any" }]

@@ -141,13 +141,13 @@ export async function listBusinessPromosAll(db: DB, limit = 50) {
     .limit(limit);
 }
 
-// Live platform campaigns are read on every home page and free menu: cached 30 s.
+// Live platform campaigns are read on every home page and free menu: cached 10 min (emptied on every save).
 let cache: { at: number; rows: Promotion[] } | null = null;
 function invalidate() {
   cache = null;
 }
 async function livePlatform(db: DB): Promise<Promotion[]> {
-  if (cache && Date.now() - cache.at < 30_000) return cache.rows;
+  if (cache && Date.now() - cache.at < 10 * 60_000) return cache.rows;
   const rows = await db.select().from(promotions).where(and(eq(promotions.scope, "platform"), LIVE())).orderBy(desc(promotions.priority), desc(promotions.createdAt));
   cache = { at: Date.now(), rows };
   return rows;

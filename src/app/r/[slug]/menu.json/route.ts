@@ -1,5 +1,6 @@
 import { getDb } from "@/db";
 import { findRestaurantBySlug } from "@/db/repos/tenant";
+import { memo } from "@/lib/memo";
 import { allow, notFound, Slug, tooMany } from "@/lib/public-api";
 import { loadPublicMenu } from "@/lib/public-menu/load";
 import { mainRc, publicMenuJson } from "@/lib/seo/business";
@@ -16,10 +17,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   if (!Slug.safeParse(slug).success) return notFound();
   if (!allow(req)) return tooMany();
   const db = getDb();
-  const r = await findRestaurantBySlug(db, slug);
-  if (!r) return notFound();
-  const [base, rc, menu] = await Promise.all([siteBase(), mainRc(db, r.id), loadPublicMenu(db, r, { preview: false })]);
-  return Response.json(publicMenuJson(base, menu, { kind: r.kind, rc, updatedAt: r.updatedAt }), {
+  const base = await siteBase();
+  // Read by AI assistants and robots: built at most once an hour (they never wake the database).
+  const body = await memo(`pub:menujson:${base}:${slug}`, 60 * 60_000, async () => {
+    const r = await findRestaurantBySlug(db, slug);
+    if (!r) return null;
+    const [rc, menu] = await Promise.all([mainRc(db, r.id), loadPublicMenu(db, r, { preview: false })]);
+    return { json: publicMenuJson(base, menu, { kind: r.kind, rc, updatedAt: r.updatedAt }), slug: r.slug };
+  });
+  if (!body) return notFound();
+  const r = { slug: body.slug };
+  return Response.json(body.json, {
     headers: {
       "Cache-Control": "public, max-age=300, s-maxage=300, stale-while-revalidate=600",
       "Access-Control-Allow-Origin": "*",

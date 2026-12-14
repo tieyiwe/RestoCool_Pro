@@ -48,9 +48,9 @@ async function encodeWithin(canvas: HTMLCanvasElement, maxBytes: number, startQu
  * Compress a photo in the browser: full image (max 1200px, WebP) + 168px square thumbnail
  * (centre crop). Runs before upload so restaurants on mobile data send little.
  */
-export async function compressImage(file: File): Promise<CompressedImage> {
+export async function compressImage(file: File, maxSide: number = IMAGE_LIMITS.fullMaxSide): Promise<CompressedImage> {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, IMAGE_LIMITS.fullMaxSide / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const width = Math.round(bitmap.width * scale);
   const height = Math.round(bitmap.height * scale);
 

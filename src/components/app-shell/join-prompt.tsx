@@ -38,7 +38,7 @@ export function JoinPrompt({ initial }: { initial: Pending }) {
   }, []);
 
   useEffect(() => {
-    return startVisiblePolling(refresh);
+    return startVisiblePolling(refresh, 60_000);
   }, [refresh]);
 
   if (!p.count || !p.latest || hiddenFor === p.latest.id || path?.startsWith("/app/staff")) return null;

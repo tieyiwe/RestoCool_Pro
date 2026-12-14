@@ -1,4 +1,5 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool } from "pg";
 import * as schema from "./schema";
 import { withTxEvents } from "@/lib/realtime/bus";
@@ -13,9 +14,19 @@ function createPool(): Pool {
   const pool = new Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX ?? 10), idleTimeoutMillis: 10_000 });
   // Remember when the database was last used: background jobs only run while it is awake anyway.
   pool.on("acquire", () => {
+    // Background work (statistics, sweeps) never counts as use: otherwise it would keep itself,
+    // and the database, awake.
+    if (background.getStore()) return;
     lastDbUse.at = Date.now();
   });
   return pool;
+}
+
+const background: AsyncLocalStorage<true> = ((globalThis as unknown as { __rcDbBg?: AsyncLocalStorage<true> }).__rcDbBg ??= new AsyncLocalStorage<true>());
+
+/** Runs background database work (jobs, statistics) without marking the database as « in use ». */
+export function inBackground<T>(run: () => Promise<T>): Promise<T> {
+  return background.run(true, run);
 }
 
 const lastDbUse = ((globalThis as unknown as { __rcDbUse?: { at: number } }).__rcDbUse ??= { at: 0 });

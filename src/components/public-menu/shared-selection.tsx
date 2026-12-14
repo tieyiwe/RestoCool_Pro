@@ -7,6 +7,7 @@ import type { makeT } from "@/lib/public-menu/translate";
 import type { CartLine, PublicItem } from "@/lib/public-menu/types";
 import { cn } from "@/lib/utils";
 import { deviceId } from "./seating";
+import { recentlyUsed } from "@/lib/client/activity";
 
 type T = ReturnType<typeof makeT>;
 type Lang = "fr" | "en" | "zh";
@@ -100,18 +101,29 @@ export function useSharedSelection(slug: string) {
     if (v.status !== "open") setEnded(v.status);
   }, [token, slug, role]);
 
-  // Live enough: every 4 s while shared (and right away when the page comes back).
+  // Live enough: every 4 s for the first 2 minutes, then every 15 s, and right away when the page
+  // comes back. Nothing once the selection is sent or closed, and nothing on a phone nobody has
+  // touched for 10 minutes (each check is a database read: Replit bills the hours it is awake).
+  const finished = !!ended || (view !== null && view.status !== "open");
   useEffect(() => {
-    if (!token) return;
+    if (!token || finished) return;
     void load();
-    const id = window.setInterval(() => document.visibilityState === "visible" && void load(), 4000);
+    const since = Date.now();
+    let last = Date.now();
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || !recentlyUsed(10 * 60_000)) return;
+      const every = Date.now() - since < 2 * 60_000 ? 4000 : 15_000;
+      if (Date.now() - last < every - 200) return;
+      last = Date.now();
+      void load();
+    }, 4000);
     const onVisible = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [token, load]);
+  }, [token, load, finished]);
 
   /** Host: start sharing (new link), with their name and current dishes. */
   const start = useCallback(

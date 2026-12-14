@@ -5,6 +5,8 @@ import { cache } from "react";
 import { getDb } from "@/db";
 import { findRestaurantBySlug } from "@/db/repos/tenant";
 import { getMemberContext } from "@/lib/auth/context";
+import { requestIsCrawler } from "@/lib/bots";
+import { memo } from "@/lib/memo";
 import { whatsappHref } from "@/lib/format";
 import { hasFeature } from "@/lib/plan";
 import { loadPublicMenu } from "@/lib/public-menu/load";
@@ -19,6 +21,11 @@ import { serviceTypes } from "@/lib/restaurants/service-types";
 /** Published restaurant, or an unpublished one previewed by its own member. */
 export const loadRestaurant = cache(async (slug: string) => {
   const db = getDb();
+  // Robots get a cached copy (up to 1 h): they never wake the database. People always get live data.
+  if (await requestIsCrawler()) {
+    const r = await memo(`pub:bot:r:${slug}`, 60 * 60_000, () => findRestaurantBySlug(db, slug));
+    return r ? { restaurant: r, preview: false } : null;
+  }
   const published = await findRestaurantBySlug(db, slug);
   if (published) return { restaurant: published, preview: false };
   const draft = await findRestaurantBySlug(db, slug, { includeUnpublished: true });
@@ -32,6 +39,9 @@ export const loadRestaurant = cache(async (slug: string) => {
 export const loadMenuData = cache(async (slug: string) => {
   const found = await loadRestaurant(slug);
   if (!found) return null;
+  if (!found.preview && (await requestIsCrawler())) {
+    return { ...found, data: await memo(`pub:bot:menu:${slug}`, 60 * 60_000, () => loadPublicMenu(getDb(), found.restaurant, { preview: false })) };
+  }
   return { ...found, data: await loadPublicMenu(getDb(), found.restaurant, { preview: found.preview }) };
 });
 
@@ -55,7 +65,8 @@ export async function PublicMenu({ slug, seatToken, busToken = null }: { slug: s
   // A bus company: travelers always pick their seat on the bus map (or scan the seat-back QR).
   const transport = r.kind === "transport";
   // Dine-in without any table or room yet: an automatic « Sur place » place (first name only).
-  const onsite = enabled && !transport ? await syncOnsiteSeat(getDb(), r) : null;
+  // (Robots never order: no database write for them.)
+  const onsite = enabled && !transport && !(await requestIsCrawler()) ? await syncOnsiteSeat(getDb(), r) : null;
   const pickerAvailable = enabled && (transport || generic || !!onsite || modes.some((m) => m === "counter" || m === "takeaway" || m === "delivery"));
   return (
     <MenuApp

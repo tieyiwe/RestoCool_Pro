@@ -309,3 +309,20 @@ export async function busPicker(db: DB, r: Restaurant, busToken: string | null) 
   });
 }
 export type BusPicker = Awaited<ReturnType<typeof busPicker>>;
+
+const lastSweep = ((globalThis as unknown as { __rcSweepAt?: Map<string, number> }).__rcSweepAt ??= new Map());
+
+/**
+ * `sweepStale` for busy read paths (every customer's order list, the floor plan): at most once a
+ * minute per business in production. Its thresholds are minutes long, so nothing shows later;
+ * the database just answers far fewer sweeps. Development and tests always sweep.
+ */
+export async function sweepStaleThrottled(db: DB, r: Pick<Restaurant, "id" | "settings">): Promise<number> {
+  if (process.env.NODE_ENV === "production") {
+    const now = Date.now();
+    if (now - (lastSweep.get(r.id) ?? 0) < 60_000) return 0;
+    lastSweep.set(r.id, now);
+    if (lastSweep.size > 5000) lastSweep.clear();
+  }
+  return sweepStale(db, r);
+}
