@@ -5,6 +5,7 @@ import { findRestaurantBySlug } from "@/db/repos/tenant";
 import { menuItems } from "@/db/schema";
 import { allow, notFound, Slug, tooMany } from "@/lib/public-api";
 import { currentWait } from "@/lib/reservations";
+import { conditionalJson } from "@/lib/http-etag";
 
 export const dynamic = "force-dynamic";
 
@@ -23,5 +24,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   const now = Date.now();
   const notes = Object.fromEntries(rows.filter((x) => x.note && x.until && x.until.getTime() > now).map((x) => [x.id, x.note]));
   const w = currentWait(r);
-  return NextResponse.json({ soldOut: rows.map((x) => x.id), notes, wait: w ? { minutes: w.minutes, note: w.note } : null }, { headers: { "Cache-Control": "no-store" } });
+  return conditionalJson(req, { soldOut: rows.map((x) => x.id), notes, wait: w ? { minutes: w.minutes, note: w.note } : null });
 }

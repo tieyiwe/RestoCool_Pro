@@ -3,8 +3,8 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { formatFCFA } from "@/lib/format";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 type WaOrder = {
   id: string;
@@ -24,7 +24,7 @@ type Data = { open: WaOrder[]; doneToday: number; cancelledToday: number };
 /**
  * Dashboard: takeaway orders customers sent by WhatsApp, recorded on RestoCool. Every plan. The
  * business follows them here: « Confirmer », « Prête », « Remise au client » (fulfilled) or
- * « Annuler ». Live (order events) with a slow safety refresh.
+ * « Annuler ». Visible screens poll the conditional JSON endpoint every few seconds.
  */
 export function WhatsappOrders({ initial, perms }: { initial: Data; perms: { confirm: boolean; prepare: boolean; serve: boolean; cancel: boolean } }) {
   const t = useTranslations("whatsappOrders");
@@ -32,26 +32,12 @@ export function WhatsappOrders({ initial, perms }: { initial: Data; perms: { con
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
-    const res = await fetch("/api/app/whatsapp-orders", { cache: "no-store" }).catch(() => null);
-    if (res?.ok) setData((await res.json()) as Data);
+    const result = await fetchConditionalJson<Data>("/api/app/whatsapp-orders").catch(() => null);
+    if (result?.response.status === 304) return;
+    if (result?.response.ok && result.data) setData(result.data);
   }, []);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const soon = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void load();
-      }, 400);
-    };
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    es?.addEventListener("order", soon);
-    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      clearInterval(id);
-      if (timer) clearTimeout(timer);
-    };
+    return startVisiblePolling(load);
   }, [load]);
 
   const move = async (o: WaOrder, to: "confirmed" | "ready" | "served" | "cancelled") => {

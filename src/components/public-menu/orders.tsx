@@ -11,8 +11,8 @@ import { OUTBOX_AUTO_MS } from "./outbox-config";
 import { reportNetwork } from "@/components/offline/offline-banner";
 import type { QueuedOrder } from "./outbox";
 import { ReviewForm } from "./reviews";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream, type StreamHandle } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 type T = ReturnType<typeof makeT>;
 type Lang = "fr" | "en" | "zh";
@@ -64,11 +64,11 @@ export type CustomerOrder = {
 };
 
 const STEPS = ["sent", "confirmed", "preparing", "ready", "served"] as const;
-const POLL_MS = 4000;
+const POLL_MS = 5000;
 
 /**
- * Live orders of this phone (and its table): Server-Sent Events, with a 4-second polling
- * fallback while the stream is down. Also reports menu changes (sold out) and session events.
+ * Live orders of this phone (and its table): conditional polling while this screen is visible.
+ * Menu availability is checked alongside orders; session changes are detected in the order response.
  */
 export function useLiveOrders({
   slug,
@@ -88,22 +88,25 @@ export function useLiveOrders({
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [shared, setShared] = useState(false);
   const known = useRef(new Map<string, CustomerOrder["status"]>());
+  const lastSessionId = useRef(sessionId);
   const cbs = useRef({ onMenuChange, onSessionChange, onServed });
   useEffect(() => {
     cbs.current = { onMenuChange, onSessionChange, onServed };
   }, [onMenuChange, onSessionChange, onServed]);
+  useEffect(() => {
+    lastSessionId.current = sessionId;
+  }, [sessionId]);
 
-  // Several refreshes can be in flight (one per live event); an older answer arriving last
-  // must not put a status back (« prête » after « servie ») nor replay the celebration.
+  // A slow poll can overlap with a later refresh; an older answer must not roll back status or
+  // replay the served celebration.
   const seq = useRef(0);
   const applied = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
     const qs = new URLSearchParams({ slug, deviceId: deviceId(), ...(sessionId ? { sessionId } : {}) });
-    const res = await fetch(`/api/public/orders?${qs}`, { cache: "no-store" }).catch(() => null);
-    if (!res?.ok) return;
-    const body = (await res.json().catch(() => null)) as { orders: CustomerOrder[]; shared: boolean } | null;
-    if (!body || mine < applied.current) return;
+    const result = await fetchConditionalJson<{ orders: CustomerOrder[]; shared: boolean; currentSessionId: string | null }>(`/api/public/orders?${qs}`).catch(() => null);
+    if (!result || result.response.status === 304 || !result.response.ok || !result.data || mine < applied.current) return;
+    const body = result.data;
     applied.current = mine;
     for (const o of body.orders) {
       const before = known.current.get(o.id);
@@ -112,50 +115,19 @@ export function useLiveOrders({
     }
     setOrders(body.orders);
     setShared(body.shared);
+    if (body.currentSessionId !== lastSessionId.current) {
+      lastSessionId.current = body.currentSessionId;
+      cbs.current.onSessionChange();
+    }
   }, [slug, sessionId]);
 
   useEffect(() => {
     if (!active) return;
-    void refresh();
-    let es: StreamHandle | null = null;
-    let poll: number | undefined;
-    const startPolling = () => {
-      if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
-    };
-    const stopPolling = () => {
-      window.clearInterval(poll);
-      poll = undefined;
-    };
-    if (typeof EventSource === "undefined") startPolling();
-    else {
-      const qs = new URLSearchParams({ slug, deviceId: deviceId(), ...(sessionId ? { sessionId } : {}) });
-      es = openStream(`/api/public/stream?${qs}`);
-      es.addEventListener("ready", () => {
-        stopPolling();
-        // Catch up on anything missed while disconnected, sold-out dishes included.
-        void refresh();
-        cbs.current.onMenuChange();
-      });
-      es.addEventListener("order", () => void refresh());
-      es.addEventListener("menu", () => cbs.current.onMenuChange());
-      es.addEventListener("session", () => {
-        cbs.current.onSessionChange();
-        void refresh();
-      });
-      // The browser reconnects by itself; poll meanwhile so nothing is missed.
-      es.onerror = startPolling;
-    }
-    const onVisible = () => document.visibilityState === "visible" && void refresh();
-    document.addEventListener("visibilitychange", onVisible);
-    // Safety net: a live connection can stall silently on mobile networks.
-    const safety = window.setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      stopPolling();
-      window.clearInterval(safety);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [active, refresh, slug, sessionId]);
+    return startVisiblePolling(async () => {
+      await refresh();
+      await cbs.current.onMenuChange();
+    }, POLL_MS);
+  }, [active, refresh]);
 
   return { orders, shared, refresh, setOrders };
 }

@@ -7,6 +7,7 @@ import { publicOrder } from "@/lib/orders/serialize";
 import { CustomerOrderInput, ordersForCustomer, placeCustomerOrder } from "@/lib/orders/service";
 import { allow, DeviceId, notFound, publicRestaurant, Slug, tooMany } from "@/lib/public-api";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { conditionalJson } from "@/lib/http-etag";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
   const r = await publicRestaurant(q.data.slug);
   if (!r) return notFound();
   // Orders nobody picked up and abandoned tables close before the phone reads its list.
-  await sweepStale(getDb(), r).catch(() => 0);
+  if (!req.headers.has("if-none-match")) await sweepStale(getDb(), r).catch(() => 0);
   const { orders, sharedSessionId, currentSessionId } = await ordersForCustomer(getDb(), r.id, q.data.deviceId, q.data.sessionId ?? null);
-  return NextResponse.json({ orders: orders.map((o) => publicOrder(o, q.data.deviceId, currentSessionId)), shared: Boolean(sharedSessionId) }, { headers: { "Cache-Control": "no-store" } });
+  return conditionalJson(req, { orders: orders.map((o) => publicOrder(o, q.data.deviceId, currentSessionId)), shared: Boolean(sharedSessionId), currentSessionId });
 }

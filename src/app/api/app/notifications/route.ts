@@ -5,16 +5,15 @@ import { getMemberContext } from "@/lib/auth/context";
 import { handle } from "@/lib/http";
 import { markMessagesRead } from "@/lib/platform/messages";
 import { notificationSummary } from "@/lib/platform/notifications";
+import { conditionalJson } from "@/lib/http-etag";
 
 export const dynamic = "force-dynamic";
 
-const noStore = { "Cache-Control": "no-store" };
-
 /** The bell: unread count (+ the pop-up to show, if any). */
-export const GET = handle(async () => {
+export const GET = handle(async (req: Request) => {
   const ctx = await getMemberContext();
-  if (!ctx) return Response.json({ unread: 0, support: 0, popup: null }, { headers: noStore });
-  return Response.json(await notificationSummary(getDb(), ctx, await getLocale()), { headers: noStore });
+  if (!ctx) return conditionalJson(req, { unread: 0, support: 0, popup: null });
+  return conditionalJson(req, await notificationSummary(getDb(), ctx, await getLocale()));
 });
 
 const Body = z.object({ ids: z.array(z.uuid()).min(1).max(100) });

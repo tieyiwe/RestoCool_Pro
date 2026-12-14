@@ -6,11 +6,12 @@ import { menuCategories, menuItems } from "@/db/schema";
 import { requireMember } from "@/lib/auth/context";
 import { handle } from "@/lib/http";
 import { setSoldOutToday } from "@/lib/menu/service";
+import { conditionalJson } from "@/lib/http-etag";
 
 export const dynamic = "force-dynamic";
 
 /** Dishes with their « épuisé aujourd'hui » state, for the one-tap list (kitchen, front desk). */
-export const GET = handle(async () => {
+export const GET = handle(async (req: Request) => {
   const m = await requireMember("menu.soldOut");
   const now = new Date();
   const rows = await getDb()
@@ -19,10 +20,7 @@ export const GET = handle(async () => {
     .innerJoin(menuCategories, eq(menuCategories.id, menuItems.categoryId))
     .where(and(eq(menuItems.restaurantId, m.repo.restaurantId), eq(menuItems.available, true)))
     .orderBy(asc(menuCategories.sort), asc(menuItems.sort));
-  return NextResponse.json(
-    { items: rows.map((r) => ({ id: r.id, code: r.code, name: r.name, category: r.category, soldOut: Boolean(r.soldOutUntil && r.soldOutUntil > now), note: r.soldOutUntil && r.soldOutUntil > now ? r.note : null })) },
-    { headers: { "Cache-Control": "no-store" } },
-  );
+  return conditionalJson(req, { items: rows.map((r) => ({ id: r.id, code: r.code, name: r.name, category: r.category, soldOut: Boolean(r.soldOutUntil && r.soldOutUntil > now), note: r.soldOutUntil && r.soldOutUntil > now ? r.note : null })) });
 });
 
 const Body = z.object({ itemId: z.uuid(), soldOut: z.boolean(), note: z.string().max(200).optional() });

@@ -4,15 +4,13 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 /**
- * Database backup, run on deploy before the migrations (and on demand: `npm run db:backup`).
- * On deploy (`--if-due`) it is skipped when a backup less than 12 hours old already exists for the
- * same set of migrations: republishing several times a day no longer re-dumps and re-uploads the
- * whole database each time (App Storage bills uploads and storage). A new migration always gets a
- * fresh backup first. The file name carries the migration count: restocool-<date>-m<count>.dump.
+ * Database backup, run by the secured daily cron route and on demand (`npm run db:backup`).
+ * The optional `--if-due` flag skips a backup less than 12 hours old for the same migration count.
+ * The file name carries the migration count: restocool-<date>-m<count>.dump.
  * pg_dump (custom format, compressed) of the whole database, kept in Replit Object Storage under
  * backups/ on Replit, in .data/backups locally. The 14 most recent are kept.
  * Restore: see docs/BACKUP.md (`npm run db:restore -- <name>`).
- * Never blocks a deploy: on failure it says so and exits with an error code the caller ignores.
+ * On failure it exits non-zero; the cron route and manual command report the failure.
  */
 const KEEP = 14;
 const DUE_MS = 12 * 3600_000;

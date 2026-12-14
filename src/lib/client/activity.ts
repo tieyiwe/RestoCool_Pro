@@ -1,10 +1,7 @@
 /**
- * Browser side: safety-net refreshes. Screens get their updates live (the stream); these slow
- * refreshes only cover a missed event. They run every SAFETY_POLL_MS while the screen is visible
- * and someone used it in the last half hour: a tablet left on all night stays live through the
- * stream but stops asking the server, so the database can sleep (Replit bills the hours it is awake).
+ * Browser side: idle-activity checks used by occasional non-live refreshes. Live data screens use
+ * their own visible-only conditional polling and stop requests while the tab is hidden.
  */
-export const SAFETY_POLL_MS = 15 * 60_000;
 const IDLE_MS = 30 * 60_000;
 
 const g = globalThis as unknown as { __rcLastUse?: number; __rcUseWatch?: boolean };
@@ -23,11 +20,6 @@ function watch() {
 export function recentlyUsed(ms = IDLE_MS): boolean {
   watch();
   return Date.now() - (g.__rcLastUse ?? Date.now()) < ms;
-}
-
-/** True when a safety-net refresh should run now. */
-export function safetyTick(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "visible" && recentlyUsed();
 }
 
 watch();

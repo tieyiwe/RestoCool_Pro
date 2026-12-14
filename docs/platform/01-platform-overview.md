@@ -84,6 +84,6 @@ See the [features list](02-features-list.md) for exactly what each plan includes
 
 - One database with every business. Each business only ever sees its own data; this is tested automatically.
 - Photos are stored in Replit Object Storage.
-- A backup runs on every publish (last 14 kept). See [`docs/BACKUP.md`](../BACKUP.md).
+- A scheduled GitHub Actions job runs database backups (last 14 kept). See [`docs/BACKUP.md`](../BACKUP.md).
 - Hosting is on Replit, outside Burkina Faso. Never claim local hosting.
 - Personal data handling is described in the privacy policy (`/privacy`) and terms (`/terms`).

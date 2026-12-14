@@ -8,8 +8,8 @@ import { formatFCFA } from "@/lib/format";
 import { staffPost } from "@/lib/offline/staff-outbox";
 import type { MyOrder, MyTables as Data } from "@/lib/service/my-tables";
 import type { TableState } from "@/lib/seating/floor";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
 const TILE: Record<TableState, string> = {
@@ -24,7 +24,7 @@ const TILE: Record<TableState, string> = {
 /**
  * « Mes tables »: the server's phone. Bills asked for first, then dishes ready to serve, new orders
  * to confirm, and the server's tables (most urgent first) with « Prendre une commande »,
- * « Encaisser » and « Table libérée ». Live on every order/table event, 20 s poll as a fallback.
+ * « Encaisser » and « Table libérée ». Visible screens poll conditional JSON every few seconds.
  */
 export function MyTables({ initial, perms }: { initial: Data; perms: { take: boolean; confirm: boolean; serve: boolean; pay: boolean } }) {
   const t = useTranslations("myTables");
@@ -34,31 +34,12 @@ export function MyTables({ initial, perms }: { initial: Data; perms: { take: boo
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
-    const res = await fetch(`/api/app/my-tables${all ? "?all=1" : ""}`, { cache: "no-store" }).catch(() => null);
-    if (res?.ok) setData((await res.json()) as Data);
+    const result = await fetchConditionalJson<Data>(`/api/app/my-tables${all ? "?all=1" : ""}`).catch(() => null);
+    if (result?.response.status !== 304 && result?.response.ok && result.data) setData(result.data);
     setNow(Date.now());
   }, [all]);
   useEffect(() => {
-    void load();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const soon = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void load();
-      }, 400);
-    };
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    es?.addEventListener("order", soon);
-    es?.addEventListener("session", soon);
-    es?.addEventListener("notice", soon);
-    // Live events refresh it; this slow check is only a safety net.
-    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      clearInterval(id);
-      if (timer) clearTimeout(timer);
-    };
+    return startVisiblePolling(load);
   }, [load]);
 
   const mins = (iso: string | null) => (iso ? Math.max(0, Math.round((now - Date.parse(iso)) / 60_000)) : 0);

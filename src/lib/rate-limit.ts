@@ -1,5 +1,5 @@
 /**
- * In-memory token bucket (one server process on a Reserved VM, as planned).
+ * Best-effort per-instance in-memory token bucket; Autoscale instances do not share this state.
  * Keyed by IP + device id for public endpoints.
  */
 type Bucket = { tokens: number; updated: number };

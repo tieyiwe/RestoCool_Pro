@@ -1,14 +1,10 @@
-import { sql } from "drizzle-orm";
 import type { DB } from "@/db";
-import { publish, usePgRealtime } from "./bus";
+import { publish } from "./bus";
 
 /**
- * Live events. One Postgres channel for the whole platform; each payload names its restaurant
- * (`r`), and the stream only forwards a restaurant's events to that restaurant's screens.
- * Payloads carry ids only: screens re-fetch through the normal, permission-checked APIs.
+ * Domain events used for in-process cache invalidation. User-facing live data is fetched by
+ * permission-checked JSON endpoints; these events are not sent over a persistent connection.
  */
-export const CHANNEL = "rc_events";
-
 export type RtEvent =
   | { k: "order"; r: string; o: string; s: string | null; d: string | null }
   | { k: "session"; r: string; s: string }
@@ -22,24 +18,8 @@ export type RtEvent =
 
 type Executor = Pick<DB, "execute">;
 
-/**
- * Sends a live event. In memory by default (see bus.ts: held until the transaction commits);
- * with REALTIME_PG=1 through Postgres NOTIFY (delivered on commit too).
- */
+/** Publishes only in this instance, after the surrounding transaction commits. */
 export async function notify(db: Executor, ev: RtEvent): Promise<void> {
-  if (usePgRealtime()) {
-    await db.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify(ev)})`);
-    return;
-  }
+  void db;
   publish(ev);
-}
-
-export function parseEvent(payload: string | undefined): RtEvent | null {
-  if (!payload) return null;
-  try {
-    const ev = JSON.parse(payload) as RtEvent;
-    return typeof ev?.r === "string" && (ev.k === "order" || ev.k === "session" || ev.k === "menu" || ev.k === "join" || ev.k === "notice" || ev.k === "reservation") ? ev : null;
-  } catch {
-    return null;
-  }
 }

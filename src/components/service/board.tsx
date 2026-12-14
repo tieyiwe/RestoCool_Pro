@@ -6,8 +6,8 @@ import { formatFCFA } from "@/lib/format";
 import type { StaffOrder } from "@/lib/orders/serialize";
 import { pendingMoves, staffPost } from "@/lib/offline/staff-outbox";
 import { cn } from "@/lib/utils";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 type I18n = { fr: string } & Partial<Record<string, string>>;
 const pick = (x: I18n | null | undefined, locale: string) => (x ? x[locale]?.trim() || x.fr : "");
@@ -28,7 +28,7 @@ const PermsContext = createContext<OrderPerms>(ALL);
 export function OrderPermsProvider({ perms, children }: { perms: OrderPerms; children: React.ReactNode }) {
   return <PermsContext.Provider value={perms}>{children}</PermsContext.Provider>;
 }
-const POLL_MS = 4000;
+const POLL_MS = 5000;
 const STATIONS = ["grill", "wok", "kitchen", "drinks", "desserts"] as const;
 
 function store(key: string, value?: string | null): string | null {
@@ -45,7 +45,7 @@ function store(key: string, value?: string | null): string | null {
 /* ---------------------------------------------------------------- live data */
 
 /**
- * Orders of the member's restaurant, live (SSE) with polling while the stream is down.
+ * Orders of the member's restaurant, refreshed by conditional polling while the screen is visible.
  * `onNew` runs for an order that appeared or changed status since the last refresh (`before`:
  * its previous status, undefined when it is new), never on the first load.
  */
@@ -60,22 +60,39 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
     onNewRef.current = onNew;
   }, [onNew]);
 
-  // One refresh per live event: answers can arrive out of order, and an older one must not
-  // put an order back to a previous status (or ring twice for it).
+  // Polls can overlap when a response is slow; an older response must not roll back newer data.
   const seq = useRef(0);
   const applied = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
-    const res = await fetch("/api/app/orders", { cache: "no-store" }).catch(() => null);
+    const result = await fetchConditionalJson<{ orders: StaffOrder[] }>("/api/app/orders").catch(() => null);
     if (mine < applied.current) return;
-    if (!res) return setError("network");
-    if (res.status === 402 || res.status === 403) return setError("plan");
-    if (!res.ok) return setError("network");
-    const body = (await res.json().catch(() => null)) as { orders: StaffOrder[] } | null;
-    if (!body) return setError("network");
+    if (!result) {
+      setError("network");
+      setConnected(false);
+      return;
+    }
+    const { response: res, data: body } = result;
+    if (res.status === 402 || res.status === 403) {
+      setConnected(false);
+      return setError("plan");
+    }
+    if (res.status === 304) {
+      applied.current = mine;
+      setConnected(true);
+      setError(null);
+      return;
+    }
+    if (!res.ok) {
+      setError("network");
+      setConnected(false);
+      return;
+    }
     if (mine < applied.current) return;
     applied.current = mine;
+    setConnected(true);
     setError(null);
+    if (!body) return;
     if (seen.current) for (const o of body.orders) if (seen.current.get(o.id) !== o.status) onNewRef.current(o, seen.current.get(o.id));
     seen.current = new Map(body.orders.map((o) => [o.id, o.status]));
     // First received first: the oldest order is always at the top of each column (priority).
@@ -96,37 +113,10 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
   }, [refresh]);
 
   useEffect(() => {
-    void refresh();
-    let poll: number | undefined;
-    const startPolling = () => {
-      setConnected(false);
-      if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
-    };
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    if (!es) startPolling();
-    else {
-      es.addEventListener("ready", () => {
-        setConnected(true);
-        window.clearInterval(poll);
-        poll = undefined;
-        void refresh();
-      });
-      es.addEventListener("order", () => void refresh());
-      es.addEventListener("session", () => void refresh());
-      es.addEventListener("menu", () => setMenuTick((n) => n + 1));
-      es.onerror = startPolling;
-    }
-    const onVisible = () => document.visibilityState === "visible" && void refresh();
-    document.addEventListener("visibilitychange", onVisible);
-    // Safety net: a live connection can stall silently (tablet on a weak network). Live events do
-    // the real work; this slow check keeps the server and database quiet (Replit bills usage).
-    const safety = window.setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      window.clearInterval(poll);
-      window.clearInterval(safety);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
+    return startVisiblePolling(async () => {
+      await refresh();
+      setMenuTick((n) => n + 1);
+    }, POLL_MS);
   }, [refresh]);
 
   return { orders, error, connected, refresh, menuTick };
@@ -465,8 +455,8 @@ export function SoldOutPanel({ tick, onClose }: { tick: number; onClose: () => v
   const [items, setItems] = useState<SoldOutItem[] | null>(null);
   const [q, setQ] = useState("");
   const load = useCallback(async () => {
-    const res = await fetch("/api/app/sold-out", { cache: "no-store" }).catch(() => null);
-    if (res?.ok) setItems(((await res.json()) as { items: SoldOutItem[] }).items);
+    const result = await fetchConditionalJson<{ items: SoldOutItem[] }>("/api/app/sold-out").catch(() => null);
+    if (result?.response.status !== 304 && result?.response.ok && result.data) setItems(result.data.items);
   }, []);
   useEffect(() => {
     void load();
@@ -800,33 +790,11 @@ export function OrderDetail({ initial, delays }: { initial: StaffOrder; delays: 
   const [order, setOrder] = useState(initial);
   const now = useNow();
   const reload = useCallback(async () => {
-    const res = await fetch(`/api/app/orders/${initial.id}`, { cache: "no-store" }).catch(() => null);
-    if (res?.ok) setOrder(((await res.json()) as { order: StaffOrder }).order);
+    const result = await fetchConditionalJson<{ order: StaffOrder }>(`/api/app/orders/${initial.id}`).catch(() => null);
+    if (result?.response.status !== 304 && result?.response.ok && result.data) setOrder(result.data.order);
   }, [initial.id]);
   useEffect(() => {
-    // Same live rules as the board: catch up when the stream (re)connects, poll while it is down.
-    let poll: number | undefined;
-    const startPolling = () => {
-      if (poll === undefined) poll = window.setInterval(() => void reload(), POLL_MS);
-    };
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    if (!es) startPolling();
-    else {
-      es.addEventListener("ready", () => {
-        window.clearInterval(poll);
-        poll = undefined;
-        void reload();
-      });
-      es.addEventListener("order", () => void reload());
-      es.onerror = startPolling;
-    }
-    const onVisible = () => document.visibilityState === "visible" && void reload();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      es?.close();
-      window.clearInterval(poll);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
+    return startVisiblePolling(reload, POLL_MS);
   }, [reload]);
   return (
     <div className="mx-auto max-w-lg">

@@ -1,14 +1,13 @@
 /**
  * Production start (Replit deployment run command).
  *
- * One small front server owns PORT for the whole life of the deployment; Next.js runs behind it
- * on an internal port. So the public port never closes, not even for a second, and a visitor who
- * taps or refreshes while a new version starts simply waits a little instead of getting
+ * One small front server owns PORT for the lifetime of this instance; Next.js runs behind it
+ * on an internal port. So the public port opens before startup work, and a visitor who taps or
+ * refreshes while the app starts simply waits a little instead of getting
  * « Internal Server Error »:
  *
  *   1. listen on PORT immediately (Replit health-checks "/" within seconds);
- *   2. backup (never blocks: errors and a 90 s timeout are ignored) → migrations (must succeed)
- *      → prepared-business imports (--if-missing, never block);
+ *   2. migrations (must succeed) → prepared-business imports (--if-missing, never block);
  *   3. start `next start` on 127.0.0.1 (a free port chosen by the system, or INTERNAL_PORT), wait
  *      until it answers (any status; 90 s at most), warm the main pages, then forward every request
  *      to it (headers untouched, streams included). If Next.js stops, it is restarted (5 times at
@@ -59,7 +58,7 @@ function notReady(req, res) {
   }
 }
 
-/** Forwards one request to Next.js, untouched (headers, body, streamed answers such as SSE). */
+/** Forwards one request to Next.js, untouched (headers, body and response stream). */
 function forward(req, res) {
   const upstream = http.request(
     { host: internalHost, port: internalPort, method: req.method, path: req.url, headers: req.headers },
@@ -124,7 +123,7 @@ const server = http.createServer((req, res) => {
 });
 server.keepAliveTimeout = 65_000; // longer than the platform proxy's, so it never reuses a closed socket
 server.headersTimeout = 66_000;
-server.requestTimeout = 0; // live streams (SSE) stay open
+server.requestTimeout = 300_000;
 
 // WebSocket / upgrade requests (none today): passed straight through once ready.
 server.on("upgrade", (req, socket, head) => {
@@ -239,7 +238,6 @@ async function boot() {
 }
 
 async function main() {
-  await run("backup", ["db:backup", "--", "--if-due"], { timeoutMs: 90_000, optional: true });
   await run("migrations", ["db:migrate"], {});
   await run("Shangri-La import", ["import:shangri-la", "--", "--if-missing"], { timeoutMs: 120_000, optional: true });
   await run("La Terrace import", ["import:la-terrace", "--", "--if-missing"], { timeoutMs: 60_000, optional: true });

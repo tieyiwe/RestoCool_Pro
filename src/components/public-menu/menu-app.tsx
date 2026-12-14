@@ -8,6 +8,7 @@ import { openStatus } from "@/lib/public-menu/hours";
 import { itemMatches } from "@/lib/public-menu/search";
 import { makeT, type Messages } from "@/lib/public-menu/translate";
 import type { CartLine, PublicItem, PublicMenuData } from "@/lib/public-menu/types";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
 import { cn } from "@/lib/utils";
 import { useOrderOutbox, type QueuedOrder } from "./outbox";
 import { ReservationForm } from "./reservation-form";
@@ -316,13 +317,11 @@ export function MenuApp({
   }, [lines]);
   const { seat, warning, stillHere, choose, forget } = useSeat({ slug: data.slug, token: seatToken, config: seating, onToast: flash, t, hold: heldSeat });
   const refreshAvailability = useCallback(async () => {
-    const res = await fetch(`/api/public/r/${initialData.slug}/availability`, { cache: "no-store" }).catch(() => null);
-    if (res?.ok) {
-      const body = (await res.json()) as { soldOut: string[]; notes?: Record<string, string>; wait?: { minutes: number; note: string | null } | null };
-      setLiveSoldOut(new Set(body.soldOut));
-      setLiveNotes(body.notes ?? {});
-      if (body.wait !== undefined) setLiveWait(body.wait);
-    }
+    const { response, data: body } = await fetchConditionalJson<{ soldOut: string[]; notes?: Record<string, string>; wait?: { minutes: number; note: string | null } | null }>(`/api/public/r/${initialData.slug}/availability`).catch(() => ({ response: null, data: null }));
+    if (!response?.ok || response.status === 304 || !body) return;
+    setLiveSoldOut(new Set(body.soldOut));
+    setLiveNotes(body.notes ?? {});
+    if (body.wait !== undefined) setLiveWait(body.wait);
   }, [initialData.slug]);
   const sessionIdForCheck = seat?.sessionId ?? null;
   const onSessionChange = useCallback(() => {

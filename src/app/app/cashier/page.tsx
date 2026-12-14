@@ -33,7 +33,7 @@ export default async function CashierPage() {
     g.seatType === "table" ? t("table", { label: g.seatLabel ?? "" }) : g.seatType === "room" ? t("room", { label: g.seatLabel ?? "" }) : (g.seatLabel ?? t("order"));
   return (
     <div className="flex flex-col gap-5" data-testid="cashier-page">
-      <LiveRefresh events={["order", "session"]} every={20_000} />
+      <LiveRefresh />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold">💰 {t("title")}</h1>

@@ -17,10 +17,8 @@ export function startNode() {
   });
   void getPlatformSettings().catch(() => {});
   startTrafficClock();
-  // Background jobs never wake the database (Replit bills the hours it is awake): every minute,
-  // each job runs only if its interval has passed AND the database was used in the last minutes
-  // (it is awake anyway). Pages and public endpoints also sweep their own business when they load,
-  // so nothing important waits on these jobs; at night they simply wait for the next visitor.
+  // Best-effort while this Autoscale instance is awake. GitHub Actions runs the same maintenance
+  // jobs on schedule; pages and public endpoints keep their existing load-time sweeps.
   const g = globalThis as unknown as { __rcJobs?: ReturnType<typeof setInterval>; __rcJobLast?: Record<string, number> };
   if (!g.__rcJobs) {
     const last = (g.__rcJobLast ??= {});

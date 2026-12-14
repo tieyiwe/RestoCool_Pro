@@ -1,23 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RtEvent } from "./events";
 
-/**
- * Live events inside the server process. RestoCool runs as one long-lived process (Reserved VM),
- * and every write goes through it, so events travel in memory: no database connection stays open
- * for them, and the database can go to sleep while screens are open (Replit bills the database by
- * the hours it is awake). `REALTIME_PG=1` switches back to Postgres LISTEN/NOTIFY, for the day the
- * app runs as several processes.
- *
- * Events written inside a transaction are held until it commits (like NOTIFY), and dropped if it
- * rolls back: screens never re-fetch before the change is visible.
- */
+/** In-process domain-event bus used for local cache invalidation after committed writes. */
 export type BusListener = (ev: RtEvent | null) => void;
 
 type Pending = { events: RtEvent[]; done: boolean };
 const g = globalThis as unknown as { __rcBus?: { listeners: Set<BusListener>; tx: AsyncLocalStorage<Pending> } };
 const bus = (g.__rcBus ??= { listeners: new Set(), tx: new AsyncLocalStorage<Pending>() });
-
-export const usePgRealtime = () => process.env.REALTIME_PG === "1";
 
 export function publish(ev: RtEvent) {
   const pending = bus.tx.getStore();

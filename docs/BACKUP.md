@@ -1,16 +1,14 @@
-# Keeping data safe across republishes
+# Scheduled backups and safe restores
 
 Republishing RestoCool on Replit **never deletes** businesses, accounts, orders, photos or settings:
 
 - **Data lives outside the app.** Businesses, members, orders… are in the production PostgreSQL
   database; photos are in Replit Object Storage. Republishing replaces the code only.
-- **Every start backs up first, when needed.** The deploy command (`node scripts/serve.mjs`) opens
-  the port at once, then runs `npm run db:backup -- --if-due` (a full `pg_dump` saved in Object
-  Storage under `backups/`, the 14 most recent kept), then `npm run db:migrate`, and only then hands
-  the port to `next start`. To save storage and transfer costs, the backup is skipped when one less
-  than 12 hours old already exists **for the same migrations**: a publish that brings a new
-  migration always backs up first. If the migrations fail, the new version stops and the previous
-  one keeps serving.
+- **Backups run on a schedule, not at startup.** The secured `/api/cron/backup` route runs the
+  existing `pg_dump` backup logic, stores files under `backups/`, and keeps the 14 most recent.
+- **Startup still opens the port immediately and applies migrations.** `scripts/serve.mjs` starts
+  the health-check port, runs additive migrations, then hands requests to `next start`. If a
+  migration fails, startup exits with an error.
 - **Migrations only add.** A unit test (`tests/unit/migrations-safe.test.ts`) fails if a
   migration drops, empties, renames or retypes a table or column without an explicit
   `-- data-safe: <reason>` line. Never edit an applied migration; add a new one.
@@ -23,6 +21,13 @@ Republishing RestoCool on Replit **never deletes** businesses, accounts, orders,
 
 If Replit's publish screen proposes database changes, **only accept additions**. Never accept a
 change that drops a table or a column: it would delete that data in production.
+
+## Scheduled jobs
+
+The GitHub Actions workflows run the database backup daily at 06:41 UTC and maintenance sweeps
+hourly at minute 17. Before they can run, the owner must add GitHub repository secrets
+`CRON_BASE_URL` (set it to `https://restocool.com`) and `CRON_SECRET`, then add a Replit secret named
+`CRON_SECRET` with the same value as the GitHub secret. Never put the bearer secret in source code.
 
 ## Back up / restore by hand
 

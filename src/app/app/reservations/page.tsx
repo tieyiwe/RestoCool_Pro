@@ -63,7 +63,7 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
 
   return (
     <div className="flex flex-col gap-5" data-testid="reservations-page">
-      <LiveRefresh events={["reservation"]} every={30_000} />
+      <LiveRefresh checkUrl="/api/app/reservations/live" />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold">📅 {t("title")}</h1>

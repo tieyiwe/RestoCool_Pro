@@ -2,14 +2,13 @@
 #
 # Before the first run:
 #   1. Database pane -> create PostgreSQL (sets DATABASE_URL automatically).
-#   2. Secrets pane  -> add the variables listed in .env.example.
+#   2. Secrets pane -> add the variables listed in .env.example.
 #   3. Shell: npm run db:migrate && npm run db:seed
 #
-# Deployment: Reserved VM (one long-lived process, needed for live order
-# updates over SSE + Postgres LISTEN/NOTIFY from M4). On start: database backup to Object
-# Storage (last 14 kept, docs/BACKUP.md), then migrations (additive only), then the app.
-# scripts/serve.mjs opens the port at once (Replit health-checks / within seconds) and runs
-# those steps before handing requests to Next.js.
+# Deployment: Autoscale. Visible screens use conditional JSON polling and hidden tabs pause polling;
+# no persistent SSE or Postgres LISTEN connection is required. The scheduled GitHub Actions workflow
+# runs backups and maintenance sweeps. Startup opens the port immediately, applies additive
+# migrations, then hands requests to Next.js through scripts/serve.mjs.
 
 modules = ["nodejs-22", "postgresql-16"]
 run = "npm run dev"
@@ -18,7 +17,7 @@ run = "npm run dev"
 channel = "stable-24_05"
 
 [deployment]
-deploymentTarget = "gce"
+deploymentTarget = "autoscale"
 build = ["sh", "-c", "npm ci && npm run build"]
 run = ["sh", "-c", "NODE_ENV=production node scripts/serve.mjs"]
 

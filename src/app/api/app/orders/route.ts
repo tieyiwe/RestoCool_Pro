@@ -1,15 +1,15 @@
-import { NextResponse } from "next/server";
 import { handle } from "@/lib/http";
 import { staffOrder } from "@/lib/orders/serialize";
 import { serviceOrders } from "@/lib/orders/service";
 import { serviceCtx } from "@/lib/orders/staff-api";
 import { personLookup, personnel } from "@/lib/personnel";
 import { openTableSessionIds } from "@/lib/seating/floor";
+import { conditionalJson } from "@/lib/http-etag";
 
 export const dynamic = "force-dynamic";
 
 /** Front desk / kitchen board: open orders of the signed-in member's restaurant only. */
-export const GET = handle(async () => {
+export const GET = handle(async (req: Request) => {
   const ctx = await serviceCtx("orders.read");
   const [list, seats, areas, people, openTables] = await Promise.all([
     serviceOrders(ctx),
@@ -24,5 +24,5 @@ export const GET = handle(async () => {
     const a = seatId ? areaBySeat.get(seatId) : null;
     return a ? { id: a.id, name: a.name } : null;
   };
-  return NextResponse.json({ orders: list.map((o) => staffOrder(o, areaOf, who, openTables)), now: new Date().toISOString() }, { headers: { "Cache-Control": "no-store" } });
+  return conditionalJson(req, { orders: list.map((o) => staffOrder(o, areaOf, who, openTables)) });
 });

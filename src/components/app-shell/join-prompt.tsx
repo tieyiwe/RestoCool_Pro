@@ -4,14 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 type Pending = { count: number; latest: { id: string; name: string } | null };
 
 /**
- * The owner (or a manager) is prompted on any screen as soon as someone scans the team QR:
- * live through the staff stream, with a slow poll as a fallback. Tap → the request to accept.
+ * The owner (or a manager) is prompted on any screen shortly after someone scans the team QR.
+ * Visible screens poll the permission-checked endpoint every few seconds.
  */
 export function JoinPrompt({ initial }: { initial: Pending }) {
   const t = useTranslations("join.prompt");
@@ -22,9 +22,9 @@ export function JoinPrompt({ initial }: { initial: Pending }) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/app/join-requests", { cache: "no-store" });
-      if (!res.ok) return;
-      const next = (await res.json()) as Pending;
+      const result = await fetchConditionalJson<Pending>("/api/app/join-requests");
+      if (result.response.status === 304 || !result.response.ok || !result.data) return;
+      const next = result.data;
       if (next.latest && next.latest.id !== last.current) {
         try {
           navigator.vibrate?.([80, 60, 80]);
@@ -38,14 +38,7 @@ export function JoinPrompt({ initial }: { initial: Pending }) {
   }, []);
 
   useEffect(() => {
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    es?.addEventListener("join", () => void refresh());
-    // The « join » live event is the real signal; this is a slow safety net.
-    const id = setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      clearInterval(id);
-    };
+    return startVisiblePolling(refresh);
   }, [refresh]);
 
   if (!p.count || !p.latest || hiddenFor === p.latest.id || path?.startsWith("/app/staff")) return null;

@@ -7,8 +7,8 @@ import { formatFCFA } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ReleaseTable } from "./board";
 import type { Floor, TableState } from "@/lib/seating/floor";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
-import { openStream } from "@/lib/client/live-stream";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 /** Most urgent first: the order of the legend and of the « to watch » filter. */
 const STATES: TableState[] = ["ready", "waiting", "kitchen", "eating", "seated", "free"];
@@ -33,7 +33,7 @@ const DOT: Record<TableState, string> = {
 /**
  * Live floor plan (owner / manager dashboard, and anyone on service): every table and private
  * room with what is happening there, today's orders, and « Table libérée » on occupied tables.
- * Updates on every order or table event (staff stream), with a 20 s poll as a fallback.
+ * Visible screens poll the conditional floor endpoint every few seconds.
  */
 export function FloorPlan({ initial, canRelease }: { initial: Floor; canRelease: boolean }) {
   const t = useTranslations("floor");
@@ -41,29 +41,12 @@ export function FloorPlan({ initial, canRelease }: { initial: Floor; canRelease:
   const [filter, setFilter] = useState<TableState | "busy" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const load = useCallback(async () => {
-    const res = await fetch("/api/app/floor", { cache: "no-store" }).catch(() => null);
-    if (res?.ok) setFloor((await res.json()) as Floor);
+    const result = await fetchConditionalJson<Floor>("/api/app/floor").catch(() => null);
+    if (result?.response.status !== 304 && result?.response.ok && result.data) setFloor(result.data);
     setNow(Date.now());
   }, []);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const soon = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void load();
-      }, 400);
-    };
-    const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
-    es?.addEventListener("order", soon);
-    es?.addEventListener("session", soon);
-    // Live events refresh it; this slow check is only a safety net.
-    const id = setInterval(() => safetyTick() && void load(), SAFETY_POLL_MS);
-    return () => {
-      es?.close();
-      clearInterval(id);
-      if (timer) clearTimeout(timer);
-    };
+    return startVisiblePolling(load);
   }, [load]);
 
   const busy = floor.tables.length - floor.counts.free;

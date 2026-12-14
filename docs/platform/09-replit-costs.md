@@ -18,36 +18,31 @@ fraction of that. Anything that sends a query more often than every 5 minutes ke
 
 ## What RestoCool does (since this change)
 
-1. **Live updates without a database connection.** Order, table, menu and reservation events travel
-   in the server's memory (`src/lib/realtime/bus.ts`), sent after the change is saved. A kitchen
-   tablet or service board can stay open all night without keeping the database awake.
-   (`REALTIME_PG=1` switches back to Postgres LISTEN/NOTIFY, only if the app ever runs as several
-   processes.)
+1. **Live updates use visible-tab polling.** Screens request conditional JSON snapshots every five
+   seconds while visible and pause while hidden. Unchanged responses return 304; no SSE or
+   Postgres LISTEN connection stays open.
 2. **Health checks never touch the database.** `/api/health` answers from memory; `/api/health?db=1`
    checks the database. **Point any uptime monitor at `/api/health`**, never at `?db=1`.
-3. **Background jobs wait for the database to be awake** (`dbAwake()` in `src/db/index.ts`): freeing
-   forgotten tables, expiring reservations, payment reconciliation and deletions run only when the
-   database was used in the last 4 minutes. Pages do the same work for their own business when they
-   load, so nothing is late for a customer.
+3. **Background jobs have scheduled runs.** GitHub Actions calls the secured sweeps route hourly.
+   The in-process interval remains best-effort while an instance is awake, and pages keep their
+   existing load-time sweeps.
 4. **Statistics are written in batches.** Live traffic is counted in memory and written while the
    database is awake anyway (at the latest after 6 hours, or when the console opens its traffic page).
-5. **Idle screens go quiet.** A screen nobody touched since its last heartbeat stops sending it; safety
-   refreshes run every 15 minutes, and not at all on a screen nobody touched for 30 minutes
-   (`src/lib/client/activity.ts`). Live events still arrive instantly.
+5. **Hidden screens go quiet.** Polling stops when the tab is hidden and refreshes immediately when
+   it becomes visible.
 6. **Public pages for crawlers are cached** (`src/lib/memo.ts`, production only): directory and home
    lists 5 minutes, sitemap / `llms.txt` / `restaurants.json` 1 hour; emptied as soon as a business
    changes its page.
-7. **Backups only when needed**: on publish, skipped if a backup less than 12 hours old exists for the
-   same migrations (`docs/BACKUP.md`).
+7. **Backups run on a schedule, not on startup.** The daily backup workflow keeps the latest 14
+   backups (`docs/BACKUP.md`).
 8. **Photos**: served from memory after the first read, cached by browsers for a year; missing
    photos are not looked up again for 10 minutes.
 9. **Old console page views** (« pages opened ») are deleted after 180 days; every real change stays.
 
 ## Settings to check in Replit (by hand)
 
-- **Deployment → Machine**: the smallest Reserved VM (**0.5 vCPU / 2 GB**, about $15 a month) is
-  enough for RestoCool today. Take a bigger one only if the deployment logs show memory errors.
-- **Keep Reserved VM** (not Autoscale): live updates need one long-lived process.
+- **Deployment target**: Autoscale. Conditional polling replaces the always-open streams, and the
+  GitHub Actions workflows run backups and sweeps independently of instance uptime.
 - **Uptime monitors** (UptimeRobot, Better Stack…): use `https://restocool.com/api/health`.
 - **Usage page** (Settings → Usage): watch « Database compute time ». A few hours a day while
   businesses are open is normal; 24 hours a day means something is still waking it.

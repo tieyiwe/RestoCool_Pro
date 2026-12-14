@@ -26,7 +26,7 @@ type State = {
   oldest: number;
 };
 
-/** Who has a screen open right now, in this server process (one long-lived process: Reserved VM). */
+/** Best-effort screen presence for this instance; Autoscale instances do not share process memory. */
 const g = globalThis as unknown as { __rcPresence?: State };
 const state: State = (g.__rcPresence ??= { live: new Map(), seenToday: new Set(), day: usageDay(), timer: null, lastActivity: 0, prunedDay: "", minutes: new Map(), visitors: [], oldest: 0 });
 state.lastActivity ??= 0;

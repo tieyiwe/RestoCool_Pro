@@ -3,17 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { fetchConditionalJson } from "@/lib/client/conditional-fetch";
+import { startVisiblePolling } from "@/lib/client/polling";
 
 type Popup = { id: string; kind: string; title: string; body: string; link: string | null };
 type Summary = { unread: number; support: number; popup: Popup | null };
 
-/** The « notice » live event opens new messages at once; this is only a slow safety net. */
-
-
 /**
  * Bell in the app header: unread messages from RestoCool + answers to support requests. Checks
- * every 45 s while visible, on each screen change, and right away on a live « notice ».
+ * while visible, on each screen change, and shows new messages without a persistent connection.
  * A new-feature message opens once as a pop-up.
  */
 export function NotificationBell({ initial, labels }: { initial: Summary; labels: { bell: string; newTitle: string; open: string; later: string; kinds: Record<string, string> } }) {
@@ -25,9 +23,9 @@ export function NotificationBell({ initial, labels }: { initial: Summary; labels
   const refresh = useCallback(async () => {
     if (document.visibilityState !== "visible") return;
     try {
-      const r = await fetch("/api/app/notifications", { cache: "no-store", headers: { "x-rc-passive": "1" } });
-      if (!r.ok) return;
-      const next = (await r.json()) as Summary;
+      const { response, data } = await fetchConditionalJson<Summary>("/api/app/notifications", { headers: { "x-rc-passive": "1" } });
+      if (response.status === 304 || !response.ok || !data) return;
+      const next = data;
       setS(next);
       if (next.popup) setPopup((cur) => cur ?? next.popup);
     } catch {
@@ -36,20 +34,8 @@ export function NotificationBell({ initial, labels }: { initial: Summary; labels
   }, []);
 
   useEffect(() => {
-    void refresh();
+    return startVisiblePolling(refresh);
   }, [path, refresh]);
-
-  useEffect(() => {
-    const id = setInterval(() => safetyTick() && void refresh(), SAFETY_POLL_MS);
-    const onVisible = () => void refresh();
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("rc:notice", onVisible);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("rc:notice", onVisible);
-    };
-  }, [refresh]);
 
   useEffect(() => {
     if (popup && !path.startsWith("/app/notifications") && !dialog.current?.open) dialog.current?.showModal();

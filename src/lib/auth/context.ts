@@ -223,7 +223,7 @@ export async function requireSuperadmin(perm?: AdminPerm): Promise<AdminActor> {
 
 /**
  * Console activity log: « signed in » after 30 min without activity, and each page opened (the
- * same page counts once per 10 min). In memory throttling (one long-lived process); never blocks.
+ * same page counts once per 10 min). Per-instance in-memory throttling; never blocks.
  */
 const consoleSeen = (globalThis as unknown as { __rcConsoleSeen?: Map<string, number> }).__rcConsoleSeen ?? new Map<string, number>();
 (globalThis as unknown as { __rcConsoleSeen?: Map<string, number> }).__rcConsoleSeen = consoleSeen;
