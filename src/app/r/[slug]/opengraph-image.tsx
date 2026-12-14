@@ -3,6 +3,7 @@ import { ImageResponse } from "next/og";
 import { DEFAULT_ACCENT2 } from "@/config/palettes";
 import { getDb } from "@/db";
 import { findRestaurantBySlug } from "@/db/repos/tenant";
+import { memo } from "@/lib/memo";
 import { textOn } from "@/lib/color";
 import { brandIcon, coverForCard, OG_SIZE, OgCard, OgPhotoCard } from "@/lib/seo/og";
 import fr from "@/messages/fr.json";
@@ -16,14 +17,14 @@ export const contentType = "image/jpeg";
 
 /** One image per business (its name in the alt text). Published businesses only. */
 export async function generateImageMetadata({ params }: { params: { slug: string } }) {
-  const r = await findRestaurantBySlug(getDb(), params.slug).catch(() => null);
+  const r = await memo(`pub:og:${params.slug}`, 60 * 60_000, () => findRestaurantBySlug(getDb(), params.slug)).catch(() => null);
   if (!r) return [];
   return [{ id: "card", alt: `${r.name} · ${r.kind === "transport" ? t("ogTransport") : t("ogMenu")}`, size: OG_SIZE, contentType }];
 }
 
 /** Share card of a business menu (WhatsApp, Facebook, search results): its colours, name and town. */
 export default async function Image({ params }: { params: { slug: string } }) {
-  const r = await findRestaurantBySlug(getDb(), params.slug);
+  const r = await memo(`pub:og:${params.slug}`, 60 * 60_000, () => findRestaurantBySlug(getDb(), params.slug));
   if (!r) notFound();
   const bg = r.theme === "lacquer" ? "#160D0B" : r.accentColor;
   const eyebrow = r.kind === "transport" ? t("ogTransport") : t("ogMenu");

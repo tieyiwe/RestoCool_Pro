@@ -1,6 +1,8 @@
 /** Limits shared by the browser compressor and the upload API. */
 export const IMAGE_LIMITS = {
   fullMaxSide: 1200,
+  /** A logo is shown 56–128 px wide: 512 px is plenty (a 1200 px logo cost every visitor up to 700 KB). */
+  logoMaxSide: 512,
   thumbSide: 168,
   fullMaxBytes: 700 * 1024,
   thumbMaxBytes: 60 * 1024,

@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { dbAwake, getDb } from "@/db";
+import { dbAwake, getDb, inBackground } from "@/db";
 import { trafficMinutes, trafficVisitors } from "@/db/schema";
 import { log } from "@/lib/log";
 import type { Device, Os } from "./device";
@@ -170,6 +170,18 @@ export async function flushTraffic({ force = false, now = new Date() } = {}) {
     // Console page views (« pages opened ») are only useful for a few months; every real change
     // stays in the audit log for good. Less data stored = smaller database bill.
     await db.execute(sql`delete from audit_log where action = 'admin.viewed' and created_at < now() - interval '180 days'`);
+    // Short-lived technical records, long after they stopped mattering (the database is billed per
+    // stored GiB, history included). Business records (orders, payments, attendance, reservations,
+    // reviews, audit of changes) are never touched.
+    for (const q of [
+      sql`delete from shared_carts where created_at < now() - interval '60 days'`,
+      sql`delete from staff_sessions where coalesce(ended_at, expires_at) < now() - interval '90 days'`,
+      sql`delete from join_requests where status <> 'pending' and coalesce(decided_at, updated_at) < now() - interval '90 days'`,
+      sql`delete from app_errors where resolved_at is not null and last_at < now() - interval '90 days'`,
+      sql`delete from payment_webhook_events where processed_at is not null and received_at < now() - interval '365 days'`,
+    ]) {
+      await db.execute(q).catch((err) => log.warn("prune.failed", { error: err instanceof Error ? err.message : String(err) }));
+    }
   }
 }
 
@@ -183,7 +195,7 @@ export function startTrafficClock() {
   if (state.timer) return;
   state.timer = setInterval(() => {
     countTrafficMinute();
-    flushTraffic().catch((err) => log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) }));
+    inBackground(() => flushTraffic()).catch((err) => log.warn("traffic.flush.failed", { error: err instanceof Error ? err.message : String(err) }));
   }, 60_000);
   state.timer.unref?.();
 }

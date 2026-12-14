@@ -54,6 +54,13 @@ const waitPage = (title, text) =>
 /** The answer while the app is not there (start, or a crash being restarted by Replit). */
 function notReady(req, res) {
   if (res.headersSent || res.writableEnded) return;
+  // A live stream (EventSource): tell the browser to try again in 5 s. A 503 would make it give
+  // up for good, and the screen would fall back to polling.
+  if ((req.headers.accept ?? "").includes("text/event-stream")) {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    res.end("retry: 5000\n\n");
+    return;
+  }
   const bot = PREVIEW_BOT.test(req.headers["user-agent"] ?? "");
   if (!bot && (req.url === "/" || req.url?.startsWith("/?") || wantsHtml(req))) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" });
@@ -133,6 +140,8 @@ const server = http.createServer((req, res) => {
   // Replit's health check of "/" (not a browser opening a page) gets an answer right away; a
   // person opening the app waits for the real page instead.
   if ((req.url === "/" || req.url?.startsWith("/?")) && !isPerson(req)) return notReady(req, res);
+  // Live streams are not held (they would only tie up the browser's connections): retry in 5 s.
+  if ((req.headers.accept ?? "").includes("text/event-stream")) return notReady(req, res);
   hold(req, res);
 });
 server.keepAliveTimeout = 65_000; // longer than the platform proxy's, so it never reuses a closed socket

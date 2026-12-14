@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { closeDb, dbAwake, getDb } from "@/db";
+import { closeDb, dbAwake, getDb, inBackground } from "@/db";
 import { subscribeBus } from "@/lib/realtime/bus";
 import { notify, type RtEvent } from "@/lib/realtime/events";
 
@@ -42,5 +42,19 @@ describe.skipIf(!hasDb)("in-process live events", () => {
     await getDb().execute(sql`select 1`);
     expect(dbAwake()).toBe(true);
     expect(dbAwake(4 * 60_000, Date.now() + 10 * 60_000)).toBe(false);
+  });
+
+  it("background work (statistics, sweeps) does not count as use", async () => {
+    await getDb().execute(sql`select 1`);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(dbAwake(100)).toBe(false);
+    // Two queries in a row, the second on a fresh connection too: neither marks the database used.
+    await inBackground(async () => {
+      await getDb().execute(sql`select 1`);
+      await Promise.all([getDb().execute(sql`select 1`), getDb().execute(sql`select 2`), getDb().execute(sql`select 3`)]);
+    });
+    expect(dbAwake(100)).toBe(false);
+    await getDb().execute(sql`select 1`);
+    expect(dbAwake(100)).toBe(true);
   });
 });

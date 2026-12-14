@@ -43,6 +43,34 @@ fraction of that. Anything that sends a query more often than every 5 minutes ke
    photos are not looked up again for 10 minutes.
 9. **Old console page views** (« pages opened ») are deleted after 180 days; every real change stays.
 
+## Second pass (usage culprits found by a full audit)
+
+10. **Live connections reopen themselves.** A browser gives up on a live connection after one refused
+    answer (a publish, an expired session, too many phones behind one mobile-network address); the
+    screen then polled every 4 seconds for ever. Now the connection reopens itself (5 s → 5 min,
+    only while the screen is shown), and during a publish the server tells it « try again in 5 s »
+    instead of refusing.
+11. **Fallback polling slows down on untouched screens**: every few seconds while someone used the
+    screen in the last 30 minutes, at most every 10 minutes otherwise (`fallbackGate`).
+12. **Background work no longer keeps the database awake by itself**: statistics and sweeps run in
+    `inBackground()` and do not count as « the database was just used » (they used to refresh that
+    clock every minute).
+13. **Robots get cached menus**: search-engine, AI and link-preview robots get a copy of a
+    business page up to 1 hour old (people always get the live menu); manifest, share image and
+    `menu.json` likewise. The directory and home lists are cached 30 minutes, platform campaigns 10.
+14. **Fewer repeated database statements**: « last seen » updated from memory (once per 5 min per
+    person), the forgotten-table sweep at most once a minute per business on the customers' order
+    list, the shared selection checks every 4 s only for 2 minutes then 15 s (none once sent or on a
+    phone untouched for 10 min), the « join the team » page every minute after 2 minutes, the
+    health check `?db=1` at most once a minute.
+15. **Storage clean-up**: unused photos (replaced, deleted dishes, picked but never saved) are
+    deleted once a day after 24 hours; a business removed for good takes its photos with it; new
+    logos are saved at 512 px instead of 1 200 px (every visitor downloads the logo).
+16. **Old technical records trimmed**: finished shared selections (60 days), ended PIN sessions
+    (90 days), answered join requests (90 days), resolved errors (90 days), processed payment
+    webhooks (1 year). Orders, payments, attendance, reservations, reviews and the audit of
+    changes are never trimmed.
+
 ## Settings to check in Replit (by hand)
 
 - **Deployment → Machine**: the smallest Reserved VM (**0.5 vCPU / 2 GB**, about $15 a month) is

@@ -8,31 +8,71 @@
 type Fn = (ev: MessageEvent) => void;
 
 class Shared {
-  es: EventSource;
+  es!: EventSource;
   handles = new Set<StreamHandle>();
   ready = false;
   failed = false;
-  private types = new Set<string>();
+  private types = new Set<string>(["ready"]);
+  private retry = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   constructor(readonly url: string) {
-    this.es = new EventSource(url);
-    this.es.addEventListener("ready", () => {
+    this.open();
+  }
+  /** (Re)opens the real EventSource and attaches every event type the screens listen to. */
+  private open() {
+    const es = new EventSource(this.url);
+    this.es = es;
+    es.addEventListener("ready", () => {
       this.ready = true;
       this.failed = false;
+      this.retry = 0;
     });
-    this.es.addEventListener("error", () => {
+    es.addEventListener("error", () => {
+      if (this.es !== es) return;
       this.ready = false;
       this.failed = true;
       for (const h of [...this.handles]) h.onerror?.(new Event("error"));
+      // The browser gives up for good after a refused answer (401, 429, 503 during a publish…):
+      // reopen it ourselves, slower and slower (5 s → 5 min), instead of polling forever.
+      if (es.readyState === EventSource.CLOSED) this.reconnectLater();
     });
-    this.listen("ready");
+    for (const type of this.types) this.forward(es, type);
+  }
+  private reconnectLater() {
+    if (this.timer || this.handles.size === 0) return;
+    const delay = Math.min(5 * 60_000, 5_000 * 2 ** this.retry++);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.handles.size === 0) return;
+      // Hidden screen: wait until it is shown again (no reconnect loop for a phone in a pocket).
+      if (document.visibilityState !== "visible") {
+        const again = () => {
+          if (document.visibilityState !== "visible") return;
+          document.removeEventListener("visibilitychange", again);
+          if (this.handles.size > 0 && this.es.readyState === EventSource.CLOSED) this.open();
+        };
+        document.addEventListener("visibilitychange", again);
+        return;
+      }
+      this.open();
+    }, delay);
+  }
+  private forward(es: EventSource, type: string) {
+    es.addEventListener(type, (ev) => {
+      if (this.es !== es) return;
+      for (const h of [...this.handles]) h.dispatch(type, ev as MessageEvent);
+    });
   }
   /** Forward one event type to every handle (attached once on the real stream). */
   listen(type: string) {
     if (this.types.has(type)) return;
     this.types.add(type);
-    this.es.addEventListener(type, (ev) => {
-      for (const h of [...this.handles]) h.dispatch(type, ev as MessageEvent);
-    });
+    this.forward(this.es, type);
+  }
+  stop() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.es.close();
   }
 }
 
@@ -69,7 +109,7 @@ export class StreamHandle {
     this.closed = true;
     this.shared.handles.delete(this);
     if (this.shared.handles.size === 0) {
-      this.shared.es.close();
+      this.shared.stop();
       if (streams.get(this.shared.url) === this.shared) streams.delete(this.shared.url);
     }
   }
@@ -77,7 +117,7 @@ export class StreamHandle {
 
 export function openStream(url: string): StreamHandle {
   let s = streams.get(url);
-  if (!s || s.es.readyState === EventSource.CLOSED) {
+  if (!s) {
     s = new Shared(url);
     streams.set(url, s);
   }

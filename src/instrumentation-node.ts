@@ -2,8 +2,9 @@ import { setErrorSink } from "./lib/log";
 import { recordError } from "./lib/platform/errors";
 import { getPlatformSettings } from "./lib/platform/settings";
 import { startTrafficClock } from "./lib/usage/presence";
-import { dbAwake, getDb } from "./db";
+import { dbAwake, getDb, inBackground } from "./db";
 import { processDeletions } from "./lib/restaurants/deletion";
+import { sweepOrphanMedia } from "./lib/storage/gc";
 import { sweepAllStale } from "./lib/seating/sessions";
 import { sweepReservations } from "./lib/reservations";
 import { reconcilePayments } from "./payments/service";
@@ -34,14 +35,17 @@ export function startNode() {
       const now = Date.now();
       if (!dbAwake(4 * 60_000, now)) return;
       const db = getDb();
-      // Tables and rooms left « occupied », online payments left pending, reservations past their time.
-      if (due("sweeps", 10 * 60_000, now)) {
-        sweepAllStale(db).catch(warn("seating.sweep_failed"));
-        reconcilePayments(db).catch(warn("payments.reconcile_failed"));
-        sweepReservations(db).catch(warn("reservations.sweep_failed"));
-      }
-      // Business deletions: carried out after 72 h once confirmed, purged after the 10 days to restore.
-      if (due("deletions", 30 * 60_000, now)) processDeletions(db).catch(warn("deletion.process_failed"));
+      // Background: these queries never count as use (the database still sleeps on time).
+      void inBackground(async () => {
+        // Tables and rooms left « occupied », online payments left pending, reservations past their time.
+        if (due("sweeps", 10 * 60_000, now)) {
+          await Promise.all([sweepAllStale(db).catch(warn("seating.sweep_failed")), reconcilePayments(db).catch(warn("payments.reconcile_failed")), sweepReservations(db).catch(warn("reservations.sweep_failed"))]);
+        }
+        // Business deletions: carried out after 72 h once confirmed, purged after the 10 days to restore.
+        if (due("deletions", 30 * 60_000, now)) await processDeletions(db).catch(warn("deletion.process_failed"));
+        // Unused photos (replaced, deleted dishes, picked but never saved): once a day.
+        if (due("media-gc", 24 * 3600_000, now)) await sweepOrphanMedia(db).catch(warn("media.gc_failed"));
+      });
     }, 60_000);
     g.__rcJobs.unref?.();
   }

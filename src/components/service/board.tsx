@@ -6,7 +6,7 @@ import { formatFCFA } from "@/lib/format";
 import type { StaffOrder } from "@/lib/orders/serialize";
 import { pendingMoves, staffPost } from "@/lib/offline/staff-outbox";
 import { cn } from "@/lib/utils";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { fallbackGate, SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 import { openStream } from "@/lib/client/live-stream";
 
 type I18n = { fr: string } & Partial<Record<string, string>>;
@@ -66,7 +66,7 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
   const applied = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
-    const res = await fetch("/api/app/orders", { cache: "no-store" }).catch(() => null);
+    const res = await fetch("/api/app/orders", { cache: "no-store", headers: { "x-rc-passive": "1" } }).catch(() => null);
     if (mine < applied.current) return;
     if (!res) return setError("network");
     if (res.status === 402 || res.status === 403) return setError("plan");
@@ -98,9 +98,10 @@ export function useServiceOrders(onNew: (o: StaffOrder, before: StaffOrder["stat
   useEffect(() => {
     void refresh();
     let poll: number | undefined;
+    const gate = fallbackGate();
     const startPolling = () => {
       setConnected(false);
-      if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
+      if (poll === undefined) poll = window.setInterval(() => gate() && void refresh(), POLL_MS);
     };
     const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     if (!es) startPolling();
@@ -800,14 +801,15 @@ export function OrderDetail({ initial, delays }: { initial: StaffOrder; delays: 
   const [order, setOrder] = useState(initial);
   const now = useNow();
   const reload = useCallback(async () => {
-    const res = await fetch(`/api/app/orders/${initial.id}`, { cache: "no-store" }).catch(() => null);
+    const res = await fetch(`/api/app/orders/${initial.id}`, { cache: "no-store", headers: { "x-rc-passive": "1" } }).catch(() => null);
     if (res?.ok) setOrder(((await res.json()) as { order: StaffOrder }).order);
   }, [initial.id]);
   useEffect(() => {
     // Same live rules as the board: catch up when the stream (re)connects, poll while it is down.
     let poll: number | undefined;
+    const gate = fallbackGate();
     const startPolling = () => {
-      if (poll === undefined) poll = window.setInterval(() => void reload(), POLL_MS);
+      if (poll === undefined) poll = window.setInterval(() => gate() && void reload(), POLL_MS);
     };
     const es = typeof EventSource === "undefined" ? null : openStream("/api/app/stream");
     if (!es) startPolling();

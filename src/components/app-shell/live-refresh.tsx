@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { recentlyUsed, SAFETY_POLL_MS } from "@/lib/client/activity";
+import { fallbackGate, recentlyUsed, SAFETY_POLL_MS } from "@/lib/client/activity";
 import { openStream } from "@/lib/client/live-stream";
 
 /** Re-renders the page when an order changes (staff stream), with a slow poll as a fallback. */
@@ -30,9 +30,10 @@ export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: s
       es.addEventListener("ready", () => (down = false));
     }
     let last = Date.now();
+    const gate = fallbackGate();
     const id = setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      if (!down && (Date.now() - last < SAFETY_POLL_MS || !recentlyUsed())) return;
+      if (down ? !gate() : Date.now() - last < SAFETY_POLL_MS || !recentlyUsed()) return;
       last = Date.now();
       router.refresh();
     }, every);
@@ -41,6 +42,8 @@ export function LiveRefresh({ events = ["order"], every = 20_000 }: { events?: s
       clearInterval(id);
       if (timer) clearTimeout(timer);
     };
-  }, [router, events, every]);
+    // `events` is compared by value: a new array on each refresh must not reopen the stream.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router, events.join(","), every]);
   return null;
 }

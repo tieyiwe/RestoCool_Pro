@@ -9,6 +9,7 @@ import { sendMail } from "@/lib/email/mailer";
 import { env } from "@/lib/env";
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
 import { log } from "@/lib/log";
+import { deleteBusinessMedia } from "@/lib/storage/gc";
 
 /** The request takes effect this long after it is made (the team calls the owner meanwhile). */
 export const DELETION_DELAY_HOURS = 72;
@@ -241,6 +242,8 @@ export async function processDeletions(db: DB, now = new Date(), baseUrl = proce
   const expired = await db.select().from(deletionRequests).where(and(eq(deletionRequests.status, "deleted"), lte(deletionRequests.restoreUntil, now)));
   for (const r of expired) {
     if (r.restaurantId) {
+      // Its photos first (Object Storage is billed per stored GiB; the rows go with the cascade).
+      await deleteBusinessMedia(db, r.restaurantId).catch(() => 0);
       // data-safe: the owner asked, the team confirmed, and the 10 days to restore are over.
       await db.delete(restaurants).where(and(eq(restaurants.id, r.restaurantId), lte(restaurants.deletedAt, now)));
     }

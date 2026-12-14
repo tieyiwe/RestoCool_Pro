@@ -34,8 +34,8 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
   const locale = await getLocale();
   const q = ((await searchParams).q ?? "").slice(0, 60);
   const [featured, initial] = await Promise.all([
-    q ? Promise.resolve([]) : memo("pub:featured", 5 * 60_000, () => featuredRestaurants(getDb())),
-    q ? searchRestaurants(getDb(), q) : memo("pub:directory", 5 * 60_000, () => searchRestaurants(getDb(), "")),
+    q ? Promise.resolve([]) : memo("pub:featured", 30 * 60_000, () => featuredRestaurants(getDb())),
+    q ? searchRestaurants(getDb(), q) : memo("pub:directory", 30 * 60_000, () => searchRestaurants(getDb(), "")),
   ]);
   const ts = await getTranslations("seo");
   const jsonLd = directoryJsonLd(await siteBase(), t("title"), [...featured, ...initial.filter((r) => !featured.some((f) => f.slug === r.slug))], { home: ts("home") });

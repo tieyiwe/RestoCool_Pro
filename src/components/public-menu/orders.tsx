@@ -11,7 +11,7 @@ import { OUTBOX_AUTO_MS } from "./outbox-config";
 import { reportNetwork } from "@/components/offline/offline-banner";
 import type { QueuedOrder } from "./outbox";
 import { ReviewForm } from "./reviews";
-import { SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
+import { fallbackGate, SAFETY_POLL_MS, safetyTick } from "@/lib/client/activity";
 import { openStream, type StreamHandle } from "@/lib/client/live-stream";
 
 type T = ReturnType<typeof makeT>;
@@ -119,8 +119,9 @@ export function useLiveOrders({
     void refresh();
     let es: StreamHandle | null = null;
     let poll: number | undefined;
+    const gate = fallbackGate();
     const startPolling = () => {
-      if (poll === undefined) poll = window.setInterval(() => void refresh(), POLL_MS);
+      if (poll === undefined) poll = window.setInterval(() => gate() && void refresh(), POLL_MS);
     };
     const stopPolling = () => {
       window.clearInterval(poll);
